@@ -1,3650 +1,3279 @@
--- =====================================================================
---  MULBA MENU — Version complète (Main / Players / Setting + Mini Map + Player List)
---  LocalScript à placer dans StarterGui
---  MODIF : Ajout de l'option Player List dans Setting
--- =====================================================================
+-- ESP.lua : ESP (highlight + name/health/distance tag), Car speed, Silent aim, Aimbot, No recoil, Mute gun sounds, Instant reload, Rapid fire, Car color, Instant prompts, Tracer color and Gun sound.
+-- Generic: relies only on Players, Humanoid, Head and VehicleSeat/Seat. No game-specific values.
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local SoundService = game:GetService("SoundService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 
-local player = Players.LocalPlayer
+-- Nothing is written to the console: the script's own messages go nowhere (only Debug() prints, on request).
+local function quietLog() end
 
--- ===== Configuration =====
-local MENU_NAME = "MULBA"
-local FOOTER_TEXT = "discord.gg/mulbaX"
-local MUSIC_ID = "rbxassetid://121182335258381"
-local CONFIG_FILE = "mulba_config.json"
+local Config = {
+	Enabled = true, -- ESP
+	ToggleKey = Enum.KeyCode.RightShift, -- toggles ESP
+	MaxDistance = 1500, -- studs
+	HideAllies = true, -- ignored when the game has no teams
+	UseTeamColor = true, -- falls back to EnemyColor when the player has no team
+	EnemyColor = Color3.fromRGB(255, 60, 60),
+	FillTransparency = 0.85, -- lighter body fill: less of the screen covered on a phone
+	OutlineTransparency = 0,
+	ShowName = true,
+	ShowHealth = true,
+	ShowDistance = true,
+	TextUpdateInterval = 0.1, -- seconds
+	TagTextSize = 9, -- pixels: size of the ESP name text (mobile size; was 11)
+	TagHeight = 0.4, -- studs above the top of the Head
 
--- ===== SYSTÈME DE TRADUCTION =====
-local TRANSLATIONS = {
-	fr = {
-		tabs = { main = "Main", players = "Players", setting = "Setting" },
-		mainItems = {
-			"Catalogue Avatar",
-			"Murder Mystery",
-			"Murder vs Sheriff",
-			"Rivals",
-			"Guild Wars",
-			"À venir"
-		},
-		settingItems = {
-			"Config",
-			"Arrière-plan",
-			"Mini Map",
-			"Stats",
-			"Langue",
-			"Unload"
-		},
-		profileItems = {
-			"Loader"
-		},
-		bgItems = { "Girls", "Black cat", "Par défaut" },
-		configItems = { "Sauvegarder Config" },
-		catalogueItems = { "Voler Tenue" },
-		mmItems = { "ESP" },
-		gwItems = {
-			"ESP (Nom + Distance + HP)",
-			"Sélectionner Cible",
-			"Démarrer Glitch"
-		},
-		ui = {
-			loading = "Chargement en cours",
-			loaded = "Chargé effectué bonne session !",
-			goodbye = "Au revoir Mulba, merci d'être venu, à bientôt !",
-			footer = "discord.gg/mulbaX",
-			counter = "1/",
-			list = "Liste",
-			comingSoon = "À VENIR",
-			comingSoonToast = "À venir...",
-			configSaved = "Config sauvegardée !",
-			configError = "Erreur de sauvegarde",
-			miniMapOn = "Mini Map ACTIVÉ",
-			miniMapOff = "Mini Map DÉSACTIVÉ",
-			statsOn = "Stats ACTIVÉ",
-			statsOff = "Stats DÉSACTIVÉ",
-			playerListOn = "Player List ACTIVÉ",
-			playerListOff = "Player List DÉSACTIVÉ",
-			background = "Fond : ",
-			playerStatus = {
-				waiting = "En attente",
-				dead = "Mort",
-				spectator = "Spectateur",
-				afk = "AFK",
-				inGame = "En jeu"
-			}
-		}
+	-- Police tag. How this game stores a player's role is unknown: the detector below reads the
+	-- team name, then player and character attributes, then leaderstats values, and matches any of
+	-- them (case-insensitive, substring) against PoliceKeywords. Adjust once the real source is known.
+	ShowPolice = true,
+	PoliceKeywords = { "police", "policier", "policeman", "cop", "flic", "gendarme", "sheriff" },
+	PoliceColor = Color3.fromRGB(70, 140, 255),
+	-- Role colours: police blue, criminal red, civilian green. The role is read from the RRRole attribute
+	-- ("Police", "Criminal", "Civilian"), else from the detector below (police only).
+	RoleColors = {
+		Police = Color3.fromRGB(60, 130, 255),
+		Criminal = Color3.fromRGB(255, 60, 60),
+		Civilian = Color3.fromRGB(60, 220, 90),
 	},
-	en = {
-		tabs = { main = "Main", players = "Players", setting = "Settings" },
-		mainItems = {
-			"Avatar Catalogue",
-			"Murder Mystery",
-			"Murder vs Sheriff",
-			"Rivals",
-			"Guild Wars",
-			"Coming Soon"
-		},
-		settingItems = {
-			"Config",
-			"Background",
-			"Mini Map",
-			"Stats",
-			"Language",
-			"Unload"
-		},
-		profileItems = {
-			"Loader"
-		},
-		bgItems = { "Girls", "Black cat", "Default" },
-		configItems = { "Save Config" },
-		catalogueItems = { "Steal Outfit" },
-		mmItems = { "ESP" },
-		gwItems = {
-			"ESP (Name + Distance + HP)",
-			"Select Target",
-			"Start Glitch"
-		},
-		ui = {
-			loading = "Loading",
-			loaded = "Loaded successfully!",
-			goodbye = "Goodbye Mulba, thank you for visiting, see you soon!",
-			footer = "discord.gg/mulbaX",
-			counter = "1/",
-			list = "List",
-			comingSoon = "COMING SOON",
-			comingSoonToast = "Coming soon...",
-			configSaved = "Config saved!",
-			configError = "Save error",
-			miniMapOn = "Mini Map ENABLED",
-			miniMapOff = "Mini Map DISABLED",
-			statsOn = "Stats ENABLED",
-			statsOff = "Stats DISABLED",
-			playerListOn = "Player List ENABLED",
-			playerListOff = "Player List DISABLED",
-			background = "Background: ",
-			playerStatus = {
-				waiting = "Waiting",
-				dead = "Dead",
-				spectator = "Spectator",
-				afk = "AFK",
-				inGame = "In Game"
-			}
-		}
-	}
+	ShowWeapon = true, -- weapon icons (primary + secondary, from the RREq_weapon_0 / _1 attributes) under the distance
+	ShowInventory = false, -- small icons of what is in the player's bag (RRInv), to the right of the player
+	InventoryMaxItems = 12, -- most different items drawn
+	ShowMoneyBag = true, -- a money bag next to the name of a CRIMINAL whose bag (RRInv attribute) is worth a lot
+	RichThreshold = 50000, -- value of the bag from which the bag shows (UNCALIBRATED: change it to taste)
+	-- Prices are read from the game itself: ReplicatedStorage.RobRushCharacter.Loot -> ITEMS[id].value (seen in the
+	-- Mulba_items.lua output). ItemValues only overrides a price by hand: { watch_3 = 2000 }.
+	ItemValues = {},
+	-- Attribute / leaderstat names to read. "RRRole" is confirmed on this game: the Player attribute
+	-- holds "Police", "Civilian" or "Criminal" (seen in the attribute dump you pasted).
+	RoleNames = { "RRRole", "Role", "Job", "Team", "Class", "Faction", "Rank", "Occupation" },
+
+	-- Silent aim: shots that pass near an enemy are redirected to his Head; the camera does not move.
+	SilentAim = true,
+	SilentAimPart = "Body", -- "Head" or "Body" (UpperTorso / Torso / HumanoidRootPart): the part shots are redirected to
+	SilentAimRemote = "RobRushWeapons.Combat", -- path (end) of the remote that carries the shot: FireServer("shoot", origin, ..., { direction = ... })
+	SilentAimMaxAngle = 180, -- degrees: no practical cap, the FOV circle is the only limit (no panel option)
+	SilentAimAutoAngle = false, -- when true, cap SilentAimMaxAngle to what the health-based statistics suggest (off: they can be wrong and block every shot)
+	SilentAimRewriteAim = false, -- also turn the "aim" report toward the target (off: it may be what the server rejects)
+	SilentAimVisibleOnly = true, -- only redirect to an enemy with a clear line (a wall would stop the shot server-side)
+	SilentAimCameraRays = true, -- also redirect the rays a weapon script gets from Camera:ScreenPointToRay / ViewportPointToRay
+	SilentAimFixedCenter = true, -- the FOV circle stays at the screen centre; false: it follows the mouse cursor
+	SilentAimFov = 500, -- pixels around the cursor: an enemy's head must be inside this circle
+	SilentAimShowCircle = false, -- draw that circle around the cursor while Silent aim is on
+	SilentAimMaxDistance = 5000, -- studs
+	SilentAimThroughCars = true, -- a car on the line: the shot starts just past it, so the server's ray does not hit the car
+	SilentAimShiftMax = 4, -- studs: the most a shot's start may be moved past a car/wall. UNKNOWN server tolerance: a refunded round means it is too much (try 2, 4, 8, 15)
+	SilentAimLead = 1.0, -- seconds of target movement to lead = ping x this (0 = off). UNCALIBRATED: shared.WrenchEsp.Config.SilentAimLead = 1 to try more
+	FreeCam = false, -- detach the camera: look and fly around while the character stays put
+	FreeCamSpeed = 60, -- studs per second (mouse wheel changes it while Free cam is on)
+	SilentAimSkipPolice = true, -- when we are Police (RRRole), never redirect to another Police
+	SilentAimFriendAttributes = { "RRParty", "RRClan" }, -- same value on both players = friendly
+
+
+	-- Auto shoot: with a weapon out, fires for you when an enemy is inside the silent aim circle.
+	MuteWeaponSounds = true, -- on by default: weapon sounds are silenced as soon as the script runs
+	RapidFire = true, -- shortens the delay between shots (you still click)
+	RapidFireMultiplier = 1.1, -- 1.2 = 20 % faster; fixed unless RapidFireAuto is on
+	RapidFireAuto = false, -- true: raises/lowers the multiplier by watching for refunded rounds
+	RapidFireAutoMax = 6,
+	InstantReload = false, -- reload time and reload animation shortened to almost nothing
+	InstantReloadTime = 0.1, -- seconds the reload is shortened to
+	InstantReloadSafe = true, -- never below the weapon's minCast (the reload time the server seems to enforce), so the magazine and the animation stay in sync
+	NoRecoil = true, -- zero the weapons' recoil values in the game's weapon modules
+	-- Aimbot: while you aim, the camera locks onto the torso of the enemy nearest to the screen centre inside the FOV.
+	Aimbot = false,
+	-- The aimbot aims at the torso (UpperTorso, else Torso, else HumanoidRootPart).
+	AimbotOnlyWhenAiming = true, -- lock only while the right mouse button (or the gamepad's left trigger) is held
+	AimbotSmoothing = 1, -- 1 = instant lock; lower (0.2) = the camera follows more slowly
+
+	TracerColor = "Rainbow", -- Off, a colour of CAR_COLORS, or Rainbow (local only)
+	CustomFov = true, -- sets the game camera FOV (local only)
+	GameFov = 120, -- degrees, 1 to 120 (Roblox's normal is 70)
+	GunSound = "Osu", -- Off or a preset of GUN_SOUNDS: plays on each shot (local only)
+	Crosshair = false, -- draws a custom crosshair at the screen centre (local only)
+	CrosshairShape = "Cross", -- Cross, Dot, Circle, Square, X
+	CrosshairColor = "Green", -- a colour of CAR_COLORS, or Rainbow
+	CrosshairSize = 14, -- pixels
+	CarColor = "Off", -- Off, or one of the colours in CAR_COLORS (local only)
+	CarSpeedEnabled = false,
+	CarSpeed = 120, -- studs/s the driving boost climbs to
+	CarAcceleration = 40, -- studs/s gained per second while the throttle is held
+	SpeedMin = 1,
+	SpeedMax = 500,
 }
 
-local currentLang = "fr"
-local function t(key)
-	local keys = {}
-	for k in string.gmatch(key, "[^.]+") do
-		table.insert(keys, k)
-	end
-	local value = TRANSLATIONS[currentLang]
-	for _, k in ipairs(keys) do
-		value = value[k]
-		if not value then return key end
-	end
-	return value
+-- Re-running the script removes the previous instance first.
+local previous = shared.WrenchEsp
+if previous and type(previous.Unload) == "function" then
+	pcall(previous.Unload)
 end
 
-local TABS = {
-	{
-		name = "Main",
-		items = {
-			{ name = "Catalogue Avatar", comingSoon = false },
-			{ name = "Murder Mystery",  comingSoon = false },
-			{ name = "Murder vs Sheriff", comingSoon = false },
-			{ name = "Rivals",          comingSoon = false },
-			{ name = "Guild Wars",      comingSoon = false },
-			{ name = "À venir",         comingSoon = true },
-		},
-	},
-	{
-		name = "Players",
-		items = {},
-	},
-	{
-		name = "Setting",
-		items = {
-			{ name = "Config", comingSoon = false },
-			{ name = "Arrière-plan", comingSoon = false },
-			{ name = "Mini Map", comingSoon = false },
-			{ name = "Stats", comingSoon = false },
-			{ name = "Langue", comingSoon = false },
-			{ name = "Unload", comingSoon = false },
-		},
-	},
-	{
-		name = "Profile",
-		items = {},
+local localPlayer = Players.LocalPlayer
+
+local function resolveContainer()
+	local okHui, hui = pcall(function()
+		return gethui and gethui() or nil
+	end)
+	if okHui and typeof(hui) == "Instance" then
+		return hui
+	end
+	local okCore, core = pcall(function()
+		local cg = game:GetService("CoreGui")
+		local probe = Instance.new("Folder")
+		probe.Parent = cg
+		probe:Destroy()
+		return cg
+	end)
+	if okCore and core then
+		return core
+	end
+	return localPlayer:WaitForChild("PlayerGui")
+end
+
+local rootParent = resolveContainer()
+
+local container = Instance.new("Folder")
+container.Name = "WrenchEsp"
+container.Parent = rootParent
+
+local globalConnections = {}
+local unload -- assigned at the end
+
+------------------------------------------------------------------------------------------------
+-- ESP
+------------------------------------------------------------------------------------------------
+
+local entries = {} -- [Player] = { Highlight, Gui, Label, Character, Humanoid, Root }
+local playerConnections = {} -- [Player] = { RBXScriptConnection }
+
+local function clearVisuals(player)
+	local entry = entries[player]
+	if not entry then
+		return
+	end
+	entries[player] = nil
+	if entry.Highlight then
+		entry.Highlight:Destroy()
+	end
+	if entry.Gui then
+		entry.Gui:Destroy()
+	end
+	if entry.GuiBottom then
+		entry.GuiBottom:Destroy()
+	end
+	if entry.GuiInv then
+		entry.GuiInv:Destroy()
+	end
+end
+
+local function buildVisuals(player, character)
+	clearVisuals(player)
+
+	local humanoid = character:WaitForChild("Humanoid", 5)
+	local head = character:WaitForChild("Head", 5)
+	local root = character:WaitForChild("HumanoidRootPart", 5)
+	if not (humanoid and head and root) or not character.Parent then
+		return
+	end
+	if player.Character ~= character then
+		return -- respawned while we were waiting
+	end
+
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "EspHighlight"
+	highlight.Adornee = character
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.FillTransparency = Config.FillTransparency
+	highlight.OutlineTransparency = Config.OutlineTransparency
+	highlight.Parent = container
+
+	-- Top tag: the player's name, small (readable on a phone), just over the head, then the money bag.
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "EspTag"
+	gui.Adornee = head
+	gui.AlwaysOnTop = true
+	gui.Size = UDim2.fromOffset(200, 15)
+	gui.StudsOffset = Vector3.new(0, head.Size.Y / 2 + Config.TagHeight, 0)
+	gui.SizeOffset = Vector2.new(0, 0.5)
+	gui.ResetOnSpawn = false
+	gui.Parent = container
+
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.new(1, 0, 1, -4)
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = Config.TagTextSize
+	label.TextStrokeTransparency = 0.4
+	label.TextColor3 = Color3.new(1, 1, 1)
+	label.TextYAlignment = Enum.TextYAlignment.Bottom
+	label.Text = ""
+	label.Parent = gui
+
+	-- Thin health bar under the name (replaces the "100%" text: easier to read on a small screen).
+	local barBack = Instance.new("Frame")
+	barBack.AnchorPoint = Vector2.new(0.5, 1)
+	barBack.Position = UDim2.new(0.5, 0, 1, 0)
+	barBack.Size = UDim2.fromOffset(30, 2)
+	barBack.BackgroundColor3 = Color3.new(0, 0, 0)
+	barBack.BackgroundTransparency = 0.3
+	barBack.BorderSizePixel = 0
+	barBack.Parent = gui
+	local barFill = Instance.new("Frame")
+	barFill.Size = UDim2.fromScale(1, 1)
+	barFill.BackgroundColor3 = Color3.fromRGB(60, 220, 90)
+	barFill.BorderSizePixel = 0
+	barFill.Parent = barBack
+
+	-- Bottom tag: under the feet, the distance (and role / health), then the weapon icon below it.
+	local guiBottom = Instance.new("BillboardGui")
+	guiBottom.Name = "EspTagBottom"
+	guiBottom.Adornee = root
+	guiBottom.AlwaysOnTop = true
+	guiBottom.Size = UDim2.fromOffset(200, 22)
+	guiBottom.StudsOffset = Vector3.new(0, -3, 0)
+	guiBottom.SizeOffset = Vector2.new(0, -0.5) -- hangs below its anchor instead of sitting over it
+	guiBottom.ResetOnSpawn = false
+	guiBottom.Parent = container
+
+	-- Inventory: to the right of the player (StudsOffset is in camera space, so +X is screen right),
+	-- a grid of small item icons from the game's sprite sheets, with the count under stackable ones.
+	local guiInv = Instance.new("BillboardGui")
+	guiInv.Name = "EspInventory"
+	guiInv.Adornee = root
+	guiInv.AlwaysOnTop = true
+	guiInv.Size = UDim2.fromOffset(72, 80)
+	guiInv.StudsOffset = Vector3.new(2.2, 1, 0)
+	guiInv.SizeOffset = Vector2.new(0.5, 0) -- grows to the right of its anchor
+	guiInv.ResetOnSpawn = false
+	guiInv.Parent = container
+	-- black panel behind the items, sized to its content
+	local invPanel = Instance.new("Frame")
+	invPanel.Name = "Panel"
+	invPanel.BackgroundColor3 = Color3.new(0, 0, 0)
+	invPanel.BackgroundTransparency = 0.25
+	invPanel.BorderSizePixel = 0
+	invPanel.AutomaticSize = Enum.AutomaticSize.XY
+	invPanel.Size = UDim2.fromOffset(0, 0)
+	invPanel.Visible = false
+	invPanel.Parent = guiInv
+	local invCorner = Instance.new("UICorner")
+	invCorner.CornerRadius = UDim.new(0, 4)
+	invCorner.Parent = invPanel
+	local invPadding = Instance.new("UIPadding")
+	invPadding.PaddingTop = UDim.new(0, 3)
+	invPadding.PaddingBottom = UDim.new(0, 3)
+	invPadding.PaddingLeft = UDim.new(0, 3)
+	invPadding.PaddingRight = UDim.new(0, 3)
+	invPadding.Parent = invPanel
+	local invGrid = Instance.new("UIGridLayout")
+	invGrid.CellSize = UDim2.fromOffset(13, 15)
+	invGrid.CellPadding = UDim2.fromOffset(1, 1)
+	invGrid.FillDirectionMaxCells = 4
+	invGrid.SortOrder = Enum.SortOrder.LayoutOrder
+	invGrid.Parent = invPanel
+
+	local info = Instance.new("TextLabel")
+	info.BackgroundTransparency = 1
+	info.Size = UDim2.new(1, 0, 0, 11)
+	info.Font = Enum.Font.GothamBold
+	info.TextSize = math.max(Config.TagTextSize - 1, 7)
+	info.TextStrokeTransparency = 0.4
+	info.TextColor3 = Color3.new(1, 1, 1)
+	info.TextYAlignment = Enum.TextYAlignment.Top
+	info.Text = ""
+	info.Parent = guiBottom
+
+	-- Weapon icons: the primary (RREq_weapon_0) and secondary (RREq_weapon_1) weapon, drawn from the game's own
+	-- sprite sheet (ITEMS[id].sheet + .rect), side by side under the distance line.
+	local iconRow = Instance.new("Frame")
+	iconRow.BackgroundTransparency = 1
+	iconRow.Position = UDim2.fromOffset(0, 11)
+	iconRow.Size = UDim2.new(1, 0, 0, 10)
+	iconRow.Parent = guiBottom
+	local rowLayout = Instance.new("UIListLayout")
+	rowLayout.FillDirection = Enum.FillDirection.Horizontal
+	rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	rowLayout.Padding = UDim.new(0, 3)
+	rowLayout.Parent = iconRow
+	local icons = {}
+	for index = 1, 2 do
+		local image = Instance.new("ImageLabel")
+		image.BackgroundTransparency = 1
+		image.ScaleType = Enum.ScaleType.Fit
+		image.Size = UDim2.fromOffset(20, 10)
+		image.LayoutOrder = index
+		image.Visible = false
+		image.Parent = iconRow
+		icons[index] = image
+	end
+
+	entries[player] = {
+		Highlight = highlight,
+		Gui = gui,
+		GuiBottom = guiBottom,
+		Label = label,
+		Info = info,
+		BarBack = barBack,
+		BarFill = barFill,
+		Icons = icons,
+		GuiInv = guiInv,
+		InvPanel = invPanel,
+		Character = character,
+		Humanoid = humanoid,
+		Root = root,
 	}
-}
+end
 
-local CATALOGUE_ITEMS = { { name = "Steal Outfit", comingSoon = false } }
-local MM_ITEMS = { { name = "ESP", comingSoon = false } }
-local GW_ITEMS = {
-	{ name = "ESP (Nom + Distance + HP)", comingSoon = false },
-	{ name = "Select Target Player", comingSoon = false },
-	{ name = "Start Glitch", comingSoon = false },
-}
+local function trackPlayer(player)
+	if player == localPlayer or playerConnections[player] then
+		return
+	end
+	local conns = {}
+	playerConnections[player] = conns
 
-local BG_ITEMS = {
-	{ name = "Girls", comingSoon = false },
-	{ name = "Black cat", comingSoon = false },
-	{ name = "Par défaut", comingSoon = false },
-}
+	table.insert(conns, player.CharacterAdded:Connect(function(character)
+		task.spawn(buildVisuals, player, character)
+	end))
+	table.insert(conns, player.CharacterRemoving:Connect(function()
+		clearVisuals(player)
+	end))
 
-local LANG_ITEMS = {
-	{ name = "Français", code = "fr", comingSoon = false },
-	{ name = "English", code = "en", comingSoon = false },
-}
+	if player.Character then
+		task.spawn(buildVisuals, player, player.Character)
+	end
+end
 
-local CONFIG_ITEMS = {
-	{ name = "Save Config", comingSoon = false },
-}
+local function untrackPlayer(player)
+	clearVisuals(player)
+	local conns = playerConnections[player]
+	if conns then
+		for _, c in ipairs(conns) do
+			c:Disconnect()
+		end
+		playerConnections[player] = nil
+	end
+end
 
--- Couleurs
-local PURPLE = Color3.fromRGB(180, 180, 195)
-local ROW = Color3.fromRGB(0, 0, 0)
-local ROW_SELECTED = ROW
-local HEADER_COLOR = Color3.fromRGB(0, 0, 0)
-local FOOTER_COLOR = Color3.fromRGB(0, 0, 0)
-local FOOTER_LINE = Color3.fromRGB(40, 14, 78)
-local TEXT = Color3.new(1, 1, 1)
-local SOON_COLOR = Color3.fromRGB(180, 140, 255)
+local function colorFor(player)
+	if Config.UseTeamColor and player.Team then
+		return player.TeamColor.Color
+	end
+	return Config.EnemyColor
+end
 
-local BG_TRANSPARENCY = 0.15
-local ROW_TRANSPARENCY = 0.2
-local CORNER = 14
-local WIDTH, BANNER_H, HEADER_H, TABS_H, ROW_H, FOOTER_H = 380, 115, 40, 0, 42, 42
-local HEIGHT_ROWS = 8
+local function isAlly(player)
+	return localPlayer.Team ~= nil and player.Team == localPlayer.Team
+end
 
-local IMAGE_URLS = {
-	["Girls"] = "https://raw.githubusercontent.com/apkillyan-droid/teste1/main/Capture%20d'%C3%A9cran%202026-11-21%20053907.png",
-	["Black cat"] = "https://raw.githubusercontent.com/apkillyan-droid/teste1/main/Capture%20d'%C3%A9cran%202026-11-21%20053759.png",
-}
+local function setVisible(entry, visible)
+	entry.Highlight.Enabled = visible
+	entry.Gui.Enabled = visible
+	entry.GuiBottom.Enabled = visible
+	entry.GuiInv.Enabled = visible and Config.ShowInventory
+end
 
--- ===== GESTION DU FICHIER DE CONFIG =====
-local config = {
-	background = "Par défaut",
-	minimap = false,
-	stats = false,
-	language = "fr",
-	music = true,
-	volume = 0.5
-}
-
-local function loadConfig()
-	local ok, content = pcall(readfile, CONFIG_FILE)
-	if ok and content and content ~= "" then
-		local s, data = pcall(function() return game:GetService("HttpService"):JSONDecode(content) end)
-		if s and type(data) == "table" then
-			for k, v in pairs(data) do config[k] = v end
+-- Role detection (pure lookups, no game-specific names): true when any readable role string of the
+-- player matches one of PoliceKeywords.
+local function matchesPolice(value)
+	if type(value) ~= "string" then
+		return false
+	end
+	local lowered = string.lower(value)
+	for _, keyword in ipairs(Config.PoliceKeywords) do
+		if string.find(lowered, keyword, 1, true) then
+			return true
 		end
 	end
+	return false
 end
 
-local function saveConfig()
-	local s, content = pcall(function()
-		return game:GetService("HttpService"):JSONEncode(config)
-	end)
-	if s then
-		pcall(writefile, CONFIG_FILE, content)
+local function isPolice(player)
+	if player.Team and matchesPolice(player.Team.Name) then
+		return true
+	end
+
+	local character = player.Character
+	local leaderstats = player:FindFirstChild("leaderstats")
+	for _, name in ipairs(Config.RoleNames) do
+		if matchesPolice(player:GetAttribute(name)) then
+			return true
+		end
+		if character and matchesPolice(character:GetAttribute(name)) then
+			return true
+		end
+		local stat = leaderstats and leaderstats:FindFirstChild(name)
+		if stat and stat:IsA("ValueBase") and matchesPolice(stat.Value) then
+			return true
+		end
+	end
+	return false
+end
+
+-- "Police" / "Criminal" / "Civilian" from RRRole (player or character attribute), else police by the detector.
+local function roleOf(player)
+	local character = player.Character
+	for _, name in ipairs(Config.RoleNames) do
+		for _, value in ipairs({ player:GetAttribute(name), character and character:GetAttribute(name) }) do
+			if type(value) == "string" then
+				local lowered = string.lower(value)
+				if string.find(lowered, "crimin", 1, true) then
+					return "Criminal"
+				elseif string.find(lowered, "civil", 1, true) or string.find(lowered, "citoyen", 1, true) then
+					return "Civilian"
+				elseif matchesPolice(value) then
+					return "Police"
+				end
+			end
+		end
+	end
+	if isPolice(player) then
+		return "Police"
+	end
+	return nil
+end
+
+-- Value of what a player carries in his bag. RRInv is "id*number,id,id*number,..." (blank = empty slot).
+-- Price per item: ReplicatedStorage.RobRushCharacter.Loot ITEMS[id].value (from your Mulba_items output).
+-- The number after "*" is a quantity for stackable items (ITEMS entry has a stack); the cash slot is read from RRDirtyCash; for the
+-- others (guns: "dp9_m1*1014") it is not a quantity, so the item counts once. Ammo entries carry a lot size
+-- (lot=15, value=30): the price is taken per round. Those readings are inferred from three entries, not confirmed.
+local lootItems = nil -- false once the module could not be read
+local function itemInfo(id)
+	if lootItems == nil then
+		lootItems = false
+		local root = game:GetService("ReplicatedStorage"):FindFirstChild("RobRushCharacter")
+		local module = root and root:FindFirstChild("Loot")
+		if module and module:IsA("ModuleScript") then
+			local ok, data = pcall(require, module)
+			if ok and type(data) == "table" and type(data.ITEMS) == "table" then
+				lootItems = data.ITEMS
+			end
+		end
+	end
+	return lootItems and lootItems[id] or nil
+end
+
+local function bagValue(player)
+	local text = player:GetAttribute("RRInv")
+	if type(text) ~= "string" then
+		return 0
+	end
+	local total = 0
+	local carriesCash = false
+	for slot in string.gmatch(text, "([^,]+)") do
+		local id, number = string.match(slot, "^([^*]+)%*?(%d*)$")
+		if id then
+			local info = itemInfo(id)
+			local price = Config.ItemValues[id] or (type(info) == "table" and tonumber(info.value)) or nil
+			if type(info) == "table" and info.group == "cash" then
+				-- "cash_1" sits in the bag without a number; the amount is the RRDirtyCash attribute (seen in the
+				-- dump: players with RRDirtyCash > 0 all have a cash_1 slot, those at 0 have none)
+				if number ~= "" and tonumber(number) then
+					total += tonumber(number) * (tonumber(info.value) or 1) -- a counted cash stack: "cash_1*640"
+				else
+					carriesCash = true
+				end
+			elseif price then
+				local quantity = 1
+				if type(info) == "table" and (info.group == "cash" or info.stack) then
+					quantity = tonumber(number) or 1
+					if info.lot and tonumber(info.lot) and tonumber(info.lot) > 0 then
+						price = price / tonumber(info.lot)
+					end
+				end
+				total += price * quantity
+			end
+		end
+	end
+	if carriesCash then
+		total += tonumber(player:GetAttribute("RRDirtyCash")) or 0
+	end
+	return total
+end
+
+-- 950 -> "950", 12950 -> "12.9k", 1250000 -> "1.2M"
+local function formatMoney(value)
+	if value >= 1000000 then
+		return string.format("%.1fM", value / 1000000)
+	elseif value >= 1000 then
+		return string.format("%.1fk", value / 1000)
+	end
+	return tostring(math.floor(value))
+end
+
+local refreshToggles -- assigned by the panel; keeps the switches in sync with the hotkey
+local elapsed = 0
+local ROLE_LABEL = { Police = "POLICIER", Criminal = "CRIMINEL", Civilian = "CITOYEN" }
+
+table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
+	elapsed += dt
+	local refreshText = elapsed >= Config.TextUpdateInterval
+	if refreshText then
+		elapsed = 0
+	end
+
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local camPos = camera.CFrame.Position
+	local now = os.clock()
+
+	for player, entry in pairs(entries) do
+		local humanoid, root = entry.Humanoid, entry.Root
+		if not Config.Enabled
+			or not entry.Character.Parent
+			or not root.Parent
+			or humanoid.Health <= 0
+			or (Config.HideAllies and isAlly(player))
+		then
+			setVisible(entry, false)
+			continue
+		end
+
+		local distance = (root.Position - camPos).Magnitude
+		if distance ~= distance or distance > Config.MaxDistance then -- NaN or too far
+			setVisible(entry, false)
+			continue
+		end
+
+		setVisible(entry, true)
+		if refreshText then
+			entry.Role = Config.ShowPolice and roleOf(player) or nil
+		end
+		local color = entry.Role and Config.RoleColors[entry.Role] or colorFor(player)
+		entry.Highlight.FillColor = color
+		entry.Highlight.OutlineColor = color
+
+		if refreshText then
+			-- top: name (+ money bag when the cash is high)
+			local top = Config.ShowName and player.DisplayName or ""
+			if Config.ShowMoneyBag and entry.Role == "Criminal" then
+				local worth = bagValue(player)
+				if worth >= Config.RichThreshold then
+					top = top .. " \u{1F4B0} " .. formatMoney(worth)
+				end
+			end
+			entry.Label.Text = top
+			entry.Label.TextColor3 = color
+			-- bottom: role, distance, health; then the weapon icon
+			local parts = {}
+			if Config.ShowDistance then
+				table.insert(parts, string.format("%dm", math.floor(distance)))
+			end
+			-- health bar: width = health, colour green -> yellow -> red
+			local healthRatio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
+			entry.BarBack.Visible = Config.ShowHealth
+			entry.BarFill.Size = UDim2.fromScale(healthRatio, 1)
+			entry.BarFill.BackgroundColor3 = Color3.fromHSV(healthRatio * 0.33, 0.85, 1)
+			entry.Info.Text = table.concat(parts, " | ")
+			entry.Info.TextColor3 = color
+			-- inventory icons (rebuilt only when the RRInv text changes)
+			local invText = Config.ShowInventory and player:GetAttribute("RRInv") or nil
+			if invText ~= entry.InvText then
+				entry.InvText = invText
+				for _, child in ipairs(entry.InvPanel:GetChildren()) do
+					if child:IsA("GuiObject") then
+						child:Destroy()
+					end
+				end
+				entry.InvPanel.Visible = false
+				if type(invText) == "string" then
+					local order, counts = {}, {}
+					for slot in string.gmatch(invText, "([^,]+)") do
+						local id, number = string.match(slot, "^%s*([^*%s]+)%*?(%d*)")
+						if id then
+							if not counts[id] then
+								counts[id] = 0
+								table.insert(order, id)
+							end
+							local info = itemInfo(id)
+							local stackable = type(info) == "table" and info.stack ~= nil
+							counts[id] += (stackable and tonumber(number)) or 1
+						end
+					end
+					for index, id in ipairs(order) do
+						if index > Config.InventoryMaxItems then
+							break
+						end
+						local info = itemInfo(id)
+						local cell = Instance.new("Frame")
+						cell.BackgroundTransparency = 1
+						cell.LayoutOrder = index
+						cell.Parent = entry.InvPanel
+						entry.InvPanel.Visible = true
+						local rect = type(info) == "table" and info.rect or nil
+						if rect and type(info.sheet) == "string" and tonumber(rect[3]) and tonumber(rect[4]) then
+							local image = Instance.new("ImageLabel")
+							image.BackgroundTransparency = 1
+							image.ScaleType = Enum.ScaleType.Fit
+							image.Size = UDim2.fromOffset(13, 10)
+							image.Image = info.sheet
+							image.ImageRectOffset = Vector2.new(rect[1], rect[2])
+							image.ImageRectSize = Vector2.new(rect[3], rect[4])
+							image.Parent = cell
+						end
+						local amount
+						if type(info) == "table" and info.group == "cash" then
+							amount = formatMoney(tonumber(player:GetAttribute("RRDirtyCash")) or 0)
+						elseif counts[id] > 1 then
+							amount = tostring(counts[id])
+						end
+						if amount or not rect then
+							local text = Instance.new("TextLabel")
+							text.BackgroundTransparency = 1
+							text.Position = UDim2.fromOffset(0, rect and 9 or 0)
+							text.Size = UDim2.fromOffset(13, rect and 6 or 15)
+							text.Font = Enum.Font.GothamBold
+							text.TextSize = 6
+							text.TextColor3 = Color3.new(1, 1, 1)
+							text.TextStrokeTransparency = 0.3
+							text.Text = amount or string.sub(id, 1, 3)
+							text.Parent = cell
+						end
+					end
+				end
+			end
+			entry.GuiInv.Enabled = Config.ShowInventory and entry.Gui.Enabled
+			-- weapon icons from the game's sprite sheet (only re-applied when the weapon id changes)
+			for index, attribute in ipairs({ "RREq_weapon_0", "RREq_weapon_1" }) do
+				local image = entry.Icons[index]
+				local id = Config.ShowWeapon and player:GetAttribute(attribute) or nil
+				if id ~= entry["IconId" .. index] then
+					entry["IconId" .. index] = id
+					local info = type(id) == "string" and itemInfo(id) or nil
+					local rect = type(info) == "table" and info.rect or nil
+					if rect and type(info.sheet) == "string" and tonumber(rect[3]) and tonumber(rect[4]) and rect[4] > 0 then
+						image.Image = info.sheet
+						image.ImageRectOffset = Vector2.new(rect[1], rect[2])
+						image.ImageRectSize = Vector2.new(rect[3], rect[4])
+						image.Size = UDim2.fromOffset(math.clamp(math.floor(10 * rect[3] / rect[4]), 12, 30), 10)
+						image.Visible = true
+					else
+						image.Visible = false
+					end
+				end
+			end
+		end
+	end
+end))
+
+table.insert(globalConnections, UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then
+		return
+	end
+	if input.KeyCode == Config.ToggleKey then
+		Config.Enabled = not Config.Enabled
+		if refreshToggles then
+			refreshToggles()
+		end
+	end
+end))
+
+table.insert(globalConnections, Players.PlayerAdded:Connect(trackPlayer))
+table.insert(globalConnections, Players.PlayerRemoving:Connect(untrackPlayer))
+for _, p in ipairs(Players:GetPlayers()) do
+	trackPlayer(p)
+end
+
+------------------------------------------------------------------------------------------------
+-- Car speed: while seated and the throttle is held, the horizontal speed climbs gradually
+-- (CarAcceleration studs/s per second) up to CarSpeed. Switching between forward and reverse
+-- restarts the climb from the actual speed in the new direction, so reversing never snaps
+-- to full speed. Throttle: VehicleSeat.ThrottleFloat, or W/S for other seat types.
+-- Assumes the seat's front (LookVector) is the vehicle's front: unverified on the target game.
+------------------------------------------------------------------------------------------------
+
+local carSign = 0 -- 1 forward, -1 reverse, 0 throttle released
+local carSpeedNow = 0 -- current boosted speed along the heading, studs/s
+
+table.insert(globalConnections, RunService.Heartbeat:Connect(function(dt)
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local seat = humanoid and humanoid.SeatPart
+	local vehicleRoot = seat and seat.AssemblyRootPart
+	if not (Config.CarSpeedEnabled and humanoid and humanoid.Health > 0 and seat and vehicleRoot) then
+		carSign = 0
+		return
+	end
+
+	local typing = UserInputService:GetFocusedTextBox() ~= nil
+	local throttle = 0
+	if seat:IsA("VehicleSeat") then
+		throttle = seat.ThrottleFloat
+	elseif not typing then
+		if UserInputService:IsKeyDown(Enum.KeyCode.W) then throttle += 1 end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) then throttle -= 1 end
+	end
+
+	local facing = seat.CFrame.LookVector
+	facing = Vector3.new(facing.X, 0, facing.Z)
+	if math.abs(throttle) <= 0.05 or facing.Magnitude < 0.01 then
+		carSign = 0 -- released: the game's own physics takes over
+		return
+	end
+
+	local sign = throttle > 0 and 1 or -1
+	facing = facing.Unit * sign
+
+	local velocity = vehicleRoot.AssemblyLinearVelocity
+	local flat = Vector3.new(velocity.X, 0, velocity.Z)
+	local along = math.max(0, flat:Dot(facing)) -- real speed already going the pressed way
+
+	if sign ~= carSign then
+		carSign = sign
+		carSpeedNow = along -- new direction: start from what the vehicle really does
+	end
+
+	local target = Config.CarSpeed * math.min(math.abs(throttle), 1)
+	carSpeedNow = math.min(target, math.max(carSpeedNow, along) + Config.CarAcceleration * math.min(dt, 0.1))
+
+	if flat.Magnitude < carSpeedNow then
+		local heading = facing
+		if flat.Magnitude > 3 and flat:Dot(facing) > 0 then
+			heading = flat.Unit -- already moving that way: keep the real heading (steering)
+		end
+		local boosted = heading * carSpeedNow
+		vehicleRoot.AssemblyLinearVelocity = Vector3.new(boosted.X, velocity.Y, boosted.Z)
+	end
+end))
+
+------------------------------------------------------------------------------------------------
+-- Silent aim: while the left mouse button is held (or was released < 0.3 s ago), a world query made
+-- by a game script from near our camera / body, long and pointing where the camera looks (a shot),
+-- is redirected so it points at the Head of the enemy closest to the cursor inside SilentAimFov.
+-- The camera does not move. Works only if the game's weapon aims with workspace:Raycast or the
+-- FindPartOnRay family on the client; a server-side shot, or a gun that reads Mouse.Hit, is not
+-- touched. Each distinct call the weapon makes while firing is printed once, so the real API shows.
+-- One __namecall hook per session (shared.WrenchEspSilent); unload clears its handler.
+------------------------------------------------------------------------------------------------
+
+local silentReleasedAt = -math.huge
+local gunSoundObjects = {} -- [preset name] = Sound, created at load; played from inside the hook
+
+-- What the silent aim sees, shown in the panel (screenshot-friendly) as well as printed.
+local silentStats = { seen = 0, notShot = 0, noTarget = 0, redirected = 0, cameraRays = 0, shoots = 0, shootsRedirected = 0, tooWide = 0, lastAngle = 0 }
+local silentLastHead = nil -- last target part, reused for a short time if the target flickers out of the circle / sight
+local silentLastAt = -math.huge
+-- Calibration: each redirected shot is checked 0.6 s later (did the target lose health?) and counted
+-- by how many degrees it was turned, in buckets of 5 degrees.
+local silentPending = {}
+local reloadTimes = {} -- last reloads: { sent = clock, refill = seconds until RRMag rose, shot = seconds until the next "shoot" }
+local silentShots = {} -- the last redirected shots, for the shot report (Report button / shared.WrenchEsp.Report)
+local silentPingSeconds = 0.1 -- refreshed twice a second outside the hook (the hook only reads it)
+local silentBuckets = {} -- [bucket] = { n = shots, hits = shots that took health }
+local silentAutoCap = nil -- widest turn (degrees) still believed to register
+local debugLines = {}
+local function silentPrint(text)
+	quietLog(text)
+	table.insert(debugLines, (string.gsub(text, "^%[ESP%] ", "")))
+	while #debugLines > 7 do
+		table.remove(debugLines, 1)
+	end
+end
+local silentLastPrint = 0
+local silentSeen = {}
+
+-- "Firing" for the silent aim: the left mouse button, or on a gamepad the right trigger / right bumper
+-- (ButtonR2 / ButtonR1). Triggers are analog, so a value past 0.5 counts as held. padAiming is the left
+-- trigger (ButtonL2), used by the aimbot's "only when aiming" option.
+local silentPadHeld = false
+local padAiming = false
+
+local function padKey(input)
+	return input.KeyCode == Enum.KeyCode.ButtonR2 or input.KeyCode == Enum.KeyCode.ButtonR1
+end
+
+table.insert(globalConnections, UserInputService.InputBegan:Connect(function(input)
+	if padKey(input) then
+		silentPadHeld = true
+	elseif input.KeyCode == Enum.KeyCode.ButtonL2 then
+		padAiming = true
+	end
+end))
+
+table.insert(globalConnections, UserInputService.InputChanged:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.ButtonR2 then
+		local held = input.Position.Z > 0.5
+		if silentPadHeld and not held then
+			silentReleasedAt = os.clock()
+		end
+		silentPadHeld = held
+	elseif input.KeyCode == Enum.KeyCode.ButtonL2 then
+		padAiming = input.Position.Z > 0.5
+	end
+end))
+
+table.insert(globalConnections, UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		silentReleasedAt = os.clock()
+	elseif padKey(input) then
+		silentPadHeld = false
+		silentReleasedAt = os.clock()
+	elseif input.KeyCode == Enum.KeyCode.ButtonL2 then
+		padAiming = false
+	end
+end))
+
+-- Hook-safe (dot-calls and variable reads only).
+local function silentFiring()
+	return UserInputService.IsMouseButtonPressed(UserInputService, Enum.UserInputType.MouseButton1)
+		or silentPadHeld
+		or os.clock() - silentReleasedAt < 0.3
+end
+
+-- Inside a __namecall hook, calling another Instance method (a:Method()) replaces the "current namecall"
+-- the original is about to run, so everything below only uses dot-calls (a.Method(a)), never a:Method().
+local silentCoreGui = select(2, pcall(game.GetService, game, "CoreGui"))
+local silentCorePackages = select(2, pcall(game.GetService, game, "CorePackages"))
+if typeof(silentCoreGui) ~= "Instance" then silentCoreGui = nil end
+if typeof(silentCorePackages) ~= "Instance" then silentCorePackages = nil end
+
+local SILENT_QUERY = { Raycast = true, FindPartOnRay = true, FindPartOnRayWithIgnoreList = true, FindPartOnRayWithWhitelist = true }
+local SILENT_RESULT = { ScreenPointToRay = true, ViewportPointToRay = true }
+local SILENT_LOGGED = { Blockcast = true, Spherecast = true, FireServer = true, InvokeServer = true }
+
+local function silentLog(text)
+	if os.clock() - silentLastPrint > 1 then
+		silentLastPrint = os.clock()
+		silentPrint("[ESP] silent aim: " .. text)
+	end
+end
+
+local function silentFriendly(player)
+	for _, name in ipairs(Config.SilentAimFriendAttributes) do
+		local mine = localPlayer.GetAttribute(localPlayer, name)
+		if mine ~= nil and mine == player.GetAttribute(player, name) then
+			return true
+		end
+	end
+	if Config.SilentAimSkipPolice
+		and localPlayer.GetAttribute(localPlayer, "RRRole") == "Police"
+		and player.GetAttribute(player, "RRRole") == "Police" then
 		return true
 	end
 	return false
 end
 
-loadConfig()
+-- Vehicles do not block the line of sight (an enemy sitting in a car, or a car between you and him,
+-- is still targetable). A "vehicle" is a small Model (under 80 studs) with a Seat or VehicleSeat and no
+-- Humanoid. Dot-calls only: this also runs inside the __namecall hook.
+local silentVehicleCache = setmetatable({}, { __mode = "k" })
 
-local function new(class, props, children)
-	local inst = Instance.new(class)
-	for k, v in pairs(props) do inst[k] = v end
-	for _, child in ipairs(children or {}) do child.Parent = inst end
-	return inst
-end
-
-local gui = new("ScreenGui", {
-	Name = "MulbaMenu",
-	ResetOnSpawn = false,
-	IgnoreGuiInset = true,
-	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	DisplayOrder = 999,
-	Parent = player:WaitForChild("PlayerGui"),
-})
-
-local itemCount = #TABS[1].items
-local totalHeight = BANNER_H + HEADER_H + TABS_H + HEIGHT_ROWS * ROW_H + FOOTER_H
-
--- =========================================================
--- SONS
--- =========================================================
-local music = Instance.new("Sound")
-music.SoundId = MUSIC_ID
-music.Volume = 0.5
-music.Parent = SoundService
-
--- =========================================================
--- LOADER SUPPRIMÉ
--- =========================================================
--- Le loader en bas à droite a été supprimé, on utilise maintenant uniquement le texte intro
-
--- =========================================================
--- MUSIQUE
--- =========================================================
-local music = Instance.new("Sound")
-music.SoundId = MUSIC_ID
-music.Volume = config.volume
-music.Looped = true
-music.Parent = SoundService
--- Musique désactivée par défaut
-music:Stop()
-
--- Son du loader (à jouer au démarrage)
-local loaderSound = Instance.new("Sound")
-loaderSound.Volume = 0.5
-loaderSound.Looped = false
-loaderSound.Parent = SoundService
-
--- Charger le son depuis GitHub
-task.spawn(function()
-	local success, result = pcall(function()
-		local url = "https://raw.githubusercontent.com/apkillyan-droid/teste1/main/mulba.mp3"
-		local response
-		
-		if request then
-			response = request({Url = url, Method = "GET"})
-			if response and response.StatusCode == 200 then
-				return response.Body
-			end
-		elseif http_request then
-			response = http_request({Url = url, Method = "GET"})
-			return response.Body
-		elseif game.HttpGet then
-			return game:HttpGet(url, true)
-		end
-		error("No HTTP method available")
-	end)
-	
-	if success and result then
-		local filename = "mulba_loader.mp3"
-		writefile(filename, result)
-		
-		local assetSuccess, asset = pcall(getcustomasset, filename)
-		if assetSuccess and asset then
-			loaderSound.SoundId = asset
-			print("Loader sound loaded successfully!")
-		else
-			warn("Failed to create custom asset for loader sound")
-		end
-	else
-		warn("Failed to download loader sound:", result)
-	end
-end)
-
--- Son alternatif (pour le bouton ?)
-local helpSound = Instance.new("Sound")
-helpSound.Volume = 0.5
-helpSound.Looped = false
-helpSound.Parent = SoundService
-
--- Charger le son alternatif depuis GitHub
-task.spawn(function()
-	local success, result = pcall(function()
-		local url = "https://raw.githubusercontent.com/apkillyan-droid/teste1/main/mulba%2012.mp3"
-		local response
-		
-		if request then
-			response = request({Url = url, Method = "GET"})
-			if response and response.StatusCode == 200 then
-				return response.Body
-			end
-		elseif http_request then
-			response = http_request({Url = url, Method = "GET"})
-			return response.Body
-		elseif game.HttpGet then
-			return game:HttpGet(url, true)
-		end
-		error("No HTTP method available")
-	end)
-	
-	if success and result then
-		local filename = "mulba_help.mp3"
-		writefile(filename, result)
-		
-		local assetSuccess, asset = pcall(getcustomasset, filename)
-		if assetSuccess and asset then
-			helpSound.SoundId = asset
-			print("Help sound loaded successfully!")
-		else
-			warn("Failed to create custom asset for help sound")
-		end
-	else
-		warn("Failed to download help sound:", result)
-	end
-end)
-
--- Son goodbye (pour l'unload)
-local goodbyeSound = Instance.new("Sound")
-goodbyeSound.Volume = 0.5
-goodbyeSound.Looped = false
-goodbyeSound.Parent = SoundService
-
--- Charger le son goodbye depuis GitHub
-task.spawn(function()
-	local success, result = pcall(function()
-		local url = "https://raw.githubusercontent.com/apkillyan-droid/teste1/main/aurevoir.mp3"
-		local response
-		
-		if request then
-			response = request({Url = url, Method = "GET"})
-			if response and response.StatusCode == 200 then
-				return response.Body
-			end
-		elseif http_request then
-			response = http_request({Url = url, Method = "GET"})
-			return response.Body
-		elseif game.HttpGet then
-			return game:HttpGet(url, true)
-		end
-		error("No HTTP method available")
-	end)
-	
-	if success and result then
-		local filename = "mulba_goodbye.mp3"
-		writefile(filename, result)
-		
-		local assetSuccess, asset = pcall(getcustomasset, filename)
-		if assetSuccess and asset then
-			goodbyeSound.SoundId = asset
-			print("Goodbye sound loaded successfully!")
-		else
-			warn("Failed to create custom asset for goodbye sound")
-		end
-	else
-		warn("Failed to download goodbye sound:", result)
-	end
-end)
-
--- =========================================================
--- TEXTE ET BARRES D'INTRO (au démarrage)
--- =========================================================
--- Texte de dialogue (sans bulle, juste le texte)
-local introText = new("TextLabel", {
-	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 0.9, 0),
-	Size = UDim2.new(0.8, 0, 0, 50),
-	BackgroundTransparency = 1,
-	Text = "",
-	Font = Enum.Font.GothamBold,
-	TextSize = 20,
-	TextColor3 = TEXT,
-	TextXAlignment = Enum.TextXAlignment.Center,
-	TextYAlignment = Enum.TextYAlignment.Center,
-	TextWrapped = true,
-	TextTransparency = 1,
-	ZIndex = 1001,
-	Parent = gui,
-})
-
--- Container pour les barres de son
-local introSoundBars = new("Frame", {
-	Name = "SoundBars",
-	AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 0.91, 0),
-	Size = UDim2.fromOffset(80, 20),
-	BackgroundTransparency = 1,
-	Visible = false,
-	ZIndex = 1001,
-	Parent = gui,
-})
-
--- Créer les barres de son (5 barres plus petites)
-local introBars = {}
-for i = 1, 5 do
-	local bar = new("Frame", {
-		Name = "Bar" .. i,
-		Position = UDim2.new((i - 1) / 5 + 0.1, 0, 0.5, 0),
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.fromOffset(10, 4),
-		BackgroundColor3 = Color3.fromRGB(100, 150, 255),
-		BorderSizePixel = 0,
-		ZIndex = 1002,
-		Parent = introSoundBars,
-	}, {
-		new("UICorner", { CornerRadius = UDim.new(1, 0) })
-	})
-	introBars[i] = bar
-end
-
-local introThread = nil
-local introBarsThread = nil
-
--- Fonction pour afficher le texte lettre par lettre
-local function typewriterEffect(textLabel, fullText, delay)
-	textLabel.Text = ""
-	for i = 1, #fullText do
-		textLabel.Text = fullText:sub(1, i)
-		task.wait(delay or 0.03)
-	end
-end
-
--- Fonction pour animer les barres de son
-local function animateIntroBars()
-	while introSoundBars.Visible and loaderSound.IsPlaying do
-		for _, bar in ipairs(introBars) do
-			local randomHeight = math.random(4, 18)
-			TweenService:Create(bar, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Size = UDim2.fromOffset(10, randomHeight)
-			}):Play()
-		end
-		task.wait(0.15)
-	end
-	
-	-- Remettre les barres à leur taille normale quand le son s'arrête
-	for _, bar in ipairs(introBars) do
-		TweenService:Create(bar, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = UDim2.fromOffset(10, 4)
-		}):Play()
-	end
-end
-
--- Fonction pour animer les barres avec le son alternatif
-local function animateHelpBars()
-	while introSoundBars.Visible and helpSound.IsPlaying do
-		for _, bar in ipairs(introBars) do
-			local randomHeight = math.random(4, 18)
-			TweenService:Create(bar, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Size = UDim2.fromOffset(10, randomHeight)
-			}):Play()
-		end
-		task.wait(0.15)
-	end
-	
-	-- Remettre les barres à leur taille normale
-	for _, bar in ipairs(introBars) do
-		TweenService:Create(bar, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = UDim2.fromOffset(10, 4)
-		}):Play()
-	end
-end
-
--- Fonction pour afficher l'aide (son et texte alternatifs)
-local function showHelp()
-	-- Positionner le texte en bas
-	introText.Position = UDim2.new(0.5, 0, 0.88, 0)
-	introText.Text = ""
-	introText.TextTransparency = 0
-	
-	-- Positionner les barres juste en dessous du texte
-	introSoundBars.Position = UDim2.new(0.5, 0, 0.93, 0)
-	introSoundBars.Visible = true
-	
-	-- Remettre les barres à leur opacité normale
-	for _, bar in ipairs(introBars) do
-		bar.BackgroundTransparency = 0
-	end
-	
-	-- Jouer le son alternatif
-	if helpSound.SoundId ~= "" then
-		helpSound:Play()
-	end
-	
-	-- Animer les barres
-	local helpBarsThread = task.spawn(animateHelpBars)
-	
-	-- Afficher le texte lettre par lettre
-	local helpMessage = "Tu croyais que j'allais pouvoir t'aider Mulba ! Y'a tout marqué, arrête de me casser les couilles"
-	local helpTextThread = task.spawn(function()
-		typewriterEffect(introText, helpMessage, 0.05)
-	end)
-	
-	-- Attendre que le texte soit fini
-	task.wait(helpMessage:len() * 0.05 + 0.5)
-	
-	-- Attendre 3 secondes supplémentaires
-	task.wait(3)
-	
-	-- Faire disparaître le texte et les barres
-	local fadeOut = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-	TweenService:Create(introText, fadeOut, { TextTransparency = 1 }):Play()
-	
-	for _, bar in ipairs(introBars) do
-		TweenService:Create(bar, fadeOut, { BackgroundTransparency = 1 }):Play()
-	end
-	
-	task.wait(0.5)
-	
-	-- Cacher les éléments
-	introSoundBars.Visible = false
-	
-	-- Arrêter le son s'il joue encore
-	if helpSound.IsPlaying then
-		helpSound:Stop()
-	end
-	
-	-- Annuler les threads
-	if helpTextThread then
-		pcall(function() task.cancel(helpTextThread) end)
-	end
-	if helpBarsThread then
-		pcall(function() task.cancel(helpBarsThread) end)
-	end
-end
-
--- Fonction pour unload le menu (goodbye)
-local function unloadMenu()
-	print("unloadMenu called!")
-	
-	-- Fermer le menu principal d'abord
-	local fadeOut = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-	
-	-- Faire disparaître le main frame
-	local mainTween = TweenService:Create(main, fadeOut, { BackgroundTransparency = 1 })
-	mainTween:Play()
-	
-	-- Faire disparaître tous les éléments visibles
-	for _, child in ipairs(main:GetDescendants()) do
-		if child:IsA("TextLabel") or child:IsA("TextButton") then
-			pcall(function()
-				TweenService:Create(child, fadeOut, { TextTransparency = 1 }):Play()
-			end)
-		elseif child:IsA("ImageLabel") then
-			pcall(function()
-				TweenService:Create(child, fadeOut, { ImageTransparency = 1 }):Play()
-			end)
-		elseif child:IsA("Frame") then
-			pcall(function()
-				TweenService:Create(child, fadeOut, { BackgroundTransparency = 1 }):Play()
-			end)
-		end
-	end
-	
-	-- Attendre que le menu disparaisse
-	mainTween.Completed:Wait()
-	
-	print("Main menu hidden, starting goodbye animation")
-	
-	-- Cacher le menu
-	main.Visible = false
-	
-	-- Lancer l'animation goodbye
-	task.spawn(function()
-		print("Goodbye animation started")
-		
-		-- Réinitialiser et positionner le texte en bas
-		introText.Position = UDim2.new(0.5, 0, 0.88, 0)
-		introText.Text = ""
-		introText.TextTransparency = 0
-		introText.Visible = true
-		
-		-- Positionner les barres juste en dessous du texte
-		introSoundBars.Position = UDim2.new(0.5, 0, 0.93, 0)
-		introSoundBars.Visible = true
-		
-		-- Remettre les barres à leur opacité normale
-		for _, bar in ipairs(introBars) do
-			bar.BackgroundTransparency = 0
-		end
-		
-		-- Jouer le son goodbye
-		if goodbyeSound and goodbyeSound.SoundId ~= "" then
-			goodbyeSound:Play()
-			print("Goodbye sound playing")
-		else
-			warn("Goodbye sound not loaded yet")
-		end
-		
-		-- Animer les barres
-		task.spawn(function()
-			while introSoundBars.Visible do
-				for _, bar in ipairs(introBars) do
-					local randomHeight = math.random(4, 18)
-					TweenService:Create(bar, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-						Size = UDim2.fromOffset(10, randomHeight)
-					}):Play()
+local function silentVehicleOf(part)
+	local current = part
+	while current and current ~= workspace do
+		if current.IsA(current, "Model") then
+			local cached = silentVehicleCache[current]
+			if cached == nil then
+				cached = false
+				if current.FindFirstChildWhichIsA(current, "Humanoid") == nil
+					and (current.FindFirstChildWhichIsA(current, "VehicleSeat", true) ~= nil
+						or current.FindFirstChildWhichIsA(current, "Seat", true) ~= nil)
+				then
+					local okSize, size = pcall(current.GetExtentsSize, current)
+					cached = okSize and size.Magnitude < 80
 				end
-				task.wait(0.15)
-				
-				-- Arrêter si le son ne joue plus
-				if goodbyeSound and not goodbyeSound.IsPlaying then
-					break
-				end
+				silentVehicleCache[current] = cached
 			end
-		end)
-		
-		-- Afficher le texte lettre par lettre
-		local goodbyeMessage = TRANSLATIONS[currentLang].ui.goodbye or "Au revoir Mulba, merci d'être venu, à bientôt !"
-		print("Displaying goodbye message:", goodbyeMessage)
-		typewriterEffect(introText, goodbyeMessage, 0.05)
-		
-		-- Attendre que le texte soit fini
-		task.wait(goodbyeMessage:len() * 0.05 + 0.5)
-		
-		-- Attendre 2 secondes supplémentaires
-		task.wait(2)
-		
-		print("Fading out goodbye animation")
-		
-		-- Faire disparaître le texte et les barres
-		local finalFadeOut = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		TweenService:Create(introText, finalFadeOut, { TextTransparency = 1 }):Play()
-		
-		for _, bar in ipairs(introBars) do
-			TweenService:Create(bar, finalFadeOut, { BackgroundTransparency = 1 }):Play()
-		end
-		
-		task.wait(0.5)
-		
-		-- Cacher les éléments
-		introSoundBars.Visible = false
-		introText.Visible = false
-		
-		-- Arrêter le son s'il joue encore
-		if goodbyeSound and goodbyeSound.IsPlaying then
-			goodbyeSound:Stop()
-		end
-		
-		print("Destroying GUI")
-		
-		-- Détruire le GUI complètement
-		task.wait(0.5)
-		gui:Destroy()
-		
-		print("GUI destroyed!")
-	end)
-end
-
--- =========================================================
--- MINI MAP (RADAR)
--- =========================================================
-local miniMapContainer = new("Frame", {
-	Name = "MiniMap",
-	AnchorPoint = Vector2.new(0, 0),
-	Position = UDim2.new(0, 20, 0, 20),
-	Size = UDim2.fromOffset(150, 150),
-	BackgroundColor3 = Color3.fromRGB(10, 10, 10),
-	BackgroundTransparency = 0.3,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 50,
-	Parent = gui,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(1, 0) }),
-	new("UIStroke", { Color = PURPLE, Thickness = 2 }),
-})
-
-local localDot = new("Frame", {
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, 0),
-	Size = UDim2.fromOffset(6, 6),
-	BackgroundColor3 = Color3.fromRGB(50, 255, 100),
-	BorderSizePixel = 0,
-	ZIndex = 51,
-	Parent = miniMapContainer,
-}, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-
-local crosshair = new("Frame", {
-	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 0.5, 0),
-	Size = UDim2.fromOffset(1, 20),
-	BackgroundColor3 = Color3.fromRGB(50, 255, 100),
-	BackgroundTransparency = 0.5,
-	BorderSizePixel = 0,
-	ZIndex = 51,
-	Parent = miniMapContainer,
-})
-
-local radarDots = {}
-local radarEnabled = false
-local radarConnection = nil
-local RADAR_RANGE = 150
-
-local function updateRadar()
-	if not radarEnabled then return end
-	local myChar = player.Character
-	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-	if not myRoot then return end
-	
-	local cam = workspace.CurrentCamera
-	if cam then
-		local look = cam.CFrame.LookVector
-		local angle = math.atan2(look.X, look.Z)
-		crosshair.Rotation = math.deg(angle)
-	end
-	
-	for p, dot in pairs(radarDots) do
-		if not p.Parent or not p.Character then
-			dot.Visible = false
-			continue
-		end
-		local hrp = p.Character:FindFirstChild("HumanoidRootPart")
-		local hum = p.Character:FindFirstChildOfClass("Humanoid")
-		if not hrp or not hum or hum.Health <= 0 then
-			dot.Visible = false
-			continue
-		end
-		
-		local dist = (hrp.Position - myRoot.Position).Magnitude
-		if dist > RADAR_RANGE then
-			dot.Visible = false
-			continue
-		end
-		
-		local relativePos = hrp.Position - myRoot.Position
-		local x = relativePos.X
-		local z = relativePos.Z
-		
-		local mapX = 0.5 + (x / RADAR_RANGE) * 0.5
-		local mapY = 0.5 + (z / RADAR_RANGE) * 0.5
-		
-		local dx = mapX - 0.5
-		local dy = mapY - 0.5
-		local distFromCenter = math.sqrt(dx * dx + dy * dy)
-		if distFromCenter > 0.5 then
-			mapX = 0.5 + (dx / distFromCenter) * 0.49
-			mapY = 0.5 + (dy / distFromCenter) * 0.49
-		end
-		
-		dot.Position = UDim2.new(mapX, 0, mapY, 0)
-		dot.Visible = true
-	end
-end
-
-local function startRadar()
-	if radarEnabled then return end
-	radarEnabled = true
-	miniMapContainer.Visible = true
-	
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= player and not radarDots[p] then
-			local dot = new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-				Size = UDim2.fromOffset(5, 5),
-				BackgroundColor3 = Color3.fromRGB(255, 50, 50),
-				BorderSizePixel = 0,
-				ZIndex = 51,
-				Parent = miniMapContainer,
-			}, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-			radarDots[p] = dot
-		end
-	end
-	
-	Players.PlayerAdded:Connect(function(p)
-		if radarEnabled and p ~= player and not radarDots[p] then
-			local dot = new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-				Size = UDim2.fromOffset(5, 5),
-				BackgroundColor3 = Color3.fromRGB(255, 50, 50),
-				BorderSizePixel = 0,
-				ZIndex = 51,
-				Parent = miniMapContainer,
-			}, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-			radarDots[p] = dot
-		end
-	end)
-	
-	Players.PlayerRemoving:Connect(function(p)
-		if radarDots[p] then
-			radarDots[p]:Destroy()
-			radarDots[p] = nil
-		end
-	end)
-	
-	radarConnection = RunService.RenderStepped:Connect(function()
-		pcall(updateRadar)
-	end)
-	
-	local onText = currentLang == "en" and "Mini Map ENABLED" or "Mini Map ACTIVÉ"
-	toast(onText)
-end
-
-local function stopRadar()
-	if not radarEnabled then return end
-	radarEnabled = false
-	miniMapContainer.Visible = false
-	if radarConnection then
-		radarConnection:Disconnect()
-		radarConnection = nil
-	end
-	local offText = currentLang == "en" and "Mini Map DISABLED" or "Mini Map DÉSACTIVÉ"
-	toast(offText)
-end
-
--- =========================================================
--- PLAYER LIST (NOUVEAU)
--- =========================================================
-local playerListUI = new("ScrollingFrame", {
-	Name = "PlayerListUI",
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -20, 0, 20),
-	Size = UDim2.fromOffset(220, 300),
-	BackgroundColor3 = Color3.fromRGB(10, 10, 10),
-	BackgroundTransparency = 0.3,
-	BorderSizePixel = 0,
-	Visible = false,
-	ScrollBarThickness = 4,
-	ScrollBarImageColor3 = PURPLE,
-	CanvasSize = UDim2.new(0, 0, 0, 0),
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	ZIndex = 50,
-	Parent = gui,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0, 8) }),
-	new("UIStroke", { Color = PURPLE, Thickness = 1, Transparency = 0.5 }),
-	new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) })
-})
-
-local playerListLayout = new("UIListLayout", {
-	Padding = UDim.new(0, 6),
-	SortOrder = Enum.SortOrder.LayoutOrder,
-	Parent = playerListUI
-})
-
-local playerListEnabled = false
-local playerListConns = {}
-local playerListEntries = {}
-
-local function startPlayerList()
-	if playerListEnabled then return end
-	playerListEnabled = true
-	playerListUI.Visible = true
-	
-	-- Créer les entrées
-	local function createEntry(p)
-		if p == player or playerListEntries[p] then return end
-		
-		-- Container pour chaque joueur
-		local entry = new("Frame", {
-			Name = p.Name,
-			Size = UDim2.new(1, 0, 0, 50),
-			BackgroundColor3 = Color3.fromRGB(0, 0, 0),
-			BackgroundTransparency = 0.5,
-			BorderSizePixel = 0,
-			ZIndex = 51,
-			Parent = playerListUI,
-		}, { new("UICorner", { CornerRadius = UDim.new(0, 6) }) })
-		
-		-- Avatar du joueur
-		local avatar = new("ImageLabel", {
-			Position = UDim2.fromOffset(8, 8),
-			Size = UDim2.fromOffset(34, 34),
-			BackgroundColor3 = Color3.fromRGB(30, 30, 30),
-			BorderSizePixel = 0,
-			Image = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. p.UserId .. "&width=150&height=150&format=png",
-			ZIndex = 52,
-			Parent = entry,
-		}, { new("UICorner", { CornerRadius = UDim.new(0, 6) }) })
-		
-		-- Nom du joueur
-		local nameLabel = new("TextLabel", {
-			Position = UDim2.fromOffset(50, 6),
-			Size = UDim2.new(1, -140, 0, 18),
-			BackgroundTransparency = 1,
-			Text = p.DisplayName,
-			Font = Enum.Font.GothamBold,
-			TextSize = 13,
-			TextColor3 = TEXT,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = 52,
-			Parent = entry,
-		})
-		
-		-- Distance
-		local distLabel = new("TextLabel", {
-			Position = UDim2.fromOffset(50, 26),
-			Size = UDim2.new(1, -140, 0, 16),
-			BackgroundTransparency = 1,
-			Text = "Distance: ...",
-			Font = Enum.Font.Gotham,
-			TextSize = 11,
-			TextColor3 = Color3.fromRGB(150, 150, 160),
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = 52,
-			Parent = entry,
-		})
-		
-		-- Bouton menu "<"
-		local menuButton = new("TextButton", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -8, 0.5, 0),
-			Size = UDim2.fromOffset(25, 35),
-			BackgroundColor3 = Color3.fromRGB(30, 30, 35),
-			BackgroundTransparency = 0.3,
-			BorderSizePixel = 0,
-			Text = "<",
-			Font = Enum.Font.GothamBold,
-			TextSize = 16,
-			TextColor3 = PURPLE,
-			ZIndex = 52,
-			Parent = entry,
-		}, { 
-			new("UICorner", { CornerRadius = UDim.new(0, 6) })
-		})
-		
-		-- Menu déroulant (caché par défaut)
-		local dropdownMenu = new("Frame", {
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -8, 1, 4),
-			Size = UDim2.fromOffset(100, 0),
-			BackgroundColor3 = Color3.fromRGB(15, 15, 20),
-			BackgroundTransparency = 0.1,
-			BorderSizePixel = 0,
-			Visible = false,
-			ZIndex = 100,
-			ClipsDescendants = true,
-			Parent = entry,
-		}, {
-			new("UICorner", { CornerRadius = UDim.new(0, 8) }),
-			new("UIStroke", { Color = PURPLE, Thickness = 2 }),
-			new("UIListLayout", {
-				Padding = UDim.new(0, 2),
-				SortOrder = Enum.SortOrder.LayoutOrder,
-			})
-		})
-		
-		-- Options du menu
-		local menuOptions = {
-			{ name = "Teleport", icon = "🚀", color = Color3.fromRGB(100, 150, 255) },
-			{ name = "Spectate", icon = "👁️", color = Color3.fromRGB(180, 180, 195) },
-			{ name = "Ride", icon = "�", color = Color3.fromRGB(255, 200, 100) },
-			{ name = "Copy Name", icon = "📋", color = Color3.fromRGB(100, 255, 100) },
-		}
-		
-		local menuButtons = {}
-		
-		for i, option in ipairs(menuOptions) do
-			local optionBtn = new("TextButton", {
-				Size = UDim2.new(1, 0, 0, 32),
-				BackgroundColor3 = Color3.fromRGB(25, 25, 30),
-				BackgroundTransparency = 0.2,
-				BorderSizePixel = 0,
-				Text = "",
-				LayoutOrder = i,
-				ZIndex = 101,
-				Parent = dropdownMenu,
-			}, {
-				new("UICorner", { CornerRadius = UDim.new(0, 6) })
-			})
-			
-			-- Icône
-			local optionIcon = new("TextLabel", {
-				Position = UDim2.fromOffset(8, 0),
-				Size = UDim2.fromOffset(20, 32),
-				BackgroundTransparency = 1,
-				Text = option.icon,
-				Font = Enum.Font.Gotham,
-				TextSize = 16,
-				TextColor3 = option.color,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				ZIndex = 102,
-				Parent = optionBtn,
-			})
-			
-			-- Texte
-			local optionLabel = new("TextLabel", {
-				Position = UDim2.fromOffset(32, 0),
-				Size = UDim2.new(1, -32, 1, 0),
-				BackgroundTransparency = 1,
-				Text = option.name,
-				Font = Enum.Font.GothamMedium,
-				TextSize = 11,
-				TextColor3 = TEXT,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				ZIndex = 102,
-				Parent = optionBtn,
-			})
-			
-			-- Hover effect
-			optionBtn.MouseEnter:Connect(function()
-				optionBtn.BackgroundTransparency = 0
-			end)
-			
-			optionBtn.MouseLeave:Connect(function()
-				optionBtn.BackgroundTransparency = 0.2
-			end)
-			
-			menuButtons[option.name] = optionBtn
-		end
-		
-		-- Variables pour le spectate
-		local isSpectating = false
-		local spectateConnection = nil
-		
-		-- Actions des options
-		menuButtons["Teleport"].MouseButton1Click:Connect(function()
-			local targetChar = p.Character
-			local myChar = player.Character
-			
-			if targetChar and myChar then
-				local targetRoot = targetChar:FindFirstChild("HumanoidRootPart")
-				local myRoot = myChar:FindFirstChild("HumanoidRootPart")
-				
-				if targetRoot and myRoot then
-					myRoot.CFrame = targetRoot.CFrame * CFrame.new(0, 0, 3)
-					toast("TP → " .. p.DisplayName)
-					dropdownMenu.Visible = false
-				end
-			end
-		end)
-		
-		menuButtons["Spectate"].MouseButton1Click:Connect(function()
-			if isSpectating then
-				-- Arrêter le spectate
-				if spectateConnection then
-					spectateConnection:Disconnect()
-					spectateConnection = nil
-				end
-				workspace.CurrentCamera.CameraSubject = player.Character and player.Character:FindFirstChild("Humanoid")
-				isSpectating = false
-				menuButtons["Spectate"].BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-				toast("SPEC OFF")
-			else
-				-- Démarrer le spectate
-				local targetChar = p.Character
-				if targetChar then
-					local targetHum = targetChar:FindFirstChild("Humanoid")
-					if targetHum then
-						workspace.CurrentCamera.CameraSubject = targetHum
-						isSpectating = true
-						menuButtons["Spectate"].BackgroundColor3 = Color3.fromRGB(50, 100, 50)
-						toast("SPEC → " .. p.DisplayName)
-						
-						-- Suivre le joueur
-						spectateConnection = targetHum.Died:Connect(function()
-							workspace.CurrentCamera.CameraSubject = player.Character and player.Character:FindFirstChild("Humanoid")
-							isSpectating = false
-							menuButtons["Spectate"].BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-						end)
-					end
-				end
-			end
-			dropdownMenu.Visible = false
-		end)
-		
-		menuButtons["Copy Name"].MouseButton1Click:Connect(function()
-			if setclipboard then
-				setclipboard(p.Name)
-				toast("Copié: " .. p.Name)
-			else
-				toast("Clipboard not available")
-			end
-			dropdownMenu.Visible = false
-		end)
-		
-		-- Toggle menu
-		menuButton.MouseButton1Click:Connect(function()
-			if dropdownMenu.Visible then
-				-- Fermer le menu
-				TweenService:Create(dropdownMenu, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-					Size = UDim2.fromOffset(100, 0)
-				}):Play()
-				task.wait(0.2)
-				dropdownMenu.Visible = false
-			else
-				-- Ouvrir le menu
-				dropdownMenu.Visible = true
-				TweenService:Create(dropdownMenu, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-					Size = UDim2.fromOffset(100, #menuOptions * 34 + 2)
-				}):Play()
-			end
-		end)
-		
-		playerListEntries[p] = {
-			frame = entry,
-			nameLabel = nameLabel,
-			distLabel = distLabel,
-			menuButton = menuButton,
-			dropdownMenu = dropdownMenu
-		}
-	end
-	
-	for _, p in ipairs(Players:GetPlayers()) do
-		createEntry(p)
-	end
-	
-	local connAdded = Players.PlayerAdded:Connect(function(p) if playerListEnabled then createEntry(p) end end)
-	table.insert(playerListConns, connAdded)
-	
-	local connRemoved = Players.PlayerRemoving:Connect(function(p)
-		if playerListEntries[p] then
-			playerListEntries[p]:Destroy()
-			playerListEntries[p] = nil
-		end
-	end)
-	table.insert(playerListConns, connRemoved)
-	
-	-- Mise à jour
-	local updateThread = task.spawn(function()
-		while playerListEnabled do
-			task.wait(0.5)
-			local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-			if not myRoot then continue end
-			
-			for p, data in pairs(playerListEntries) do
-				if not p.Parent then
-					data.frame:Destroy()
-					playerListEntries[p] = nil
-					continue
-				end
-				
-				local hrp = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-				if not hrp then
-					data.frame.Visible = false
-					continue
-				end
-				
-				local dist = (hrp.Position - myRoot.Position).Magnitude
-				data.frame.Visible = true
-				
-				-- Mettre à jour la distance
-				if dist < 1000 then
-					data.distLabel.Text = math.floor(dist) .. "m"
-					
-					-- Couleur selon la distance
-					if dist < 50 then
-						data.distLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
-					elseif dist < 150 then
-						data.distLabel.TextColor3 = Color3.fromRGB(255, 200, 50)
-					else
-						data.distLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
-					end
-				else
-					data.distLabel.Text = "Très loin"
-					data.distLabel.TextColor3 = Color3.fromRGB(150, 150, 160)
-				end
+			if cached then
+				return current
 			end
 		end
-	end)
-	
-	local onText = currentLang == "en" and "Player List ENABLED" or "Player List ACTIVÉ"
-	toast(onText)
-end
-
-local function stopPlayerList()
-	if not playerListEnabled then return end
-	playerListEnabled = false
-	playerListUI.Visible = false
-	
-	for _, conn in ipairs(playerListConns) do
-		pcall(function() conn:Disconnect() end)
-	end
-	playerListConns = {}
-	
-	for p, data in pairs(playerListEntries) do
-		if data.frame then
-			data.frame:Destroy()
-		end
-	end
-	playerListEntries = {}
-	
-	local offText = currentLang == "en" and "Player List DISABLED" or "Player List DÉSACTIVÉ"
-	toast(offText)
-end
-
--- =========================================================
--- STATS (FPS & PING)
--- =========================================================
-local statsUI = new("Frame", {
-	Name = "StatsUI",
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -20, 0, 60),
-	Size = UDim2.fromOffset(80, 50),
-	BackgroundColor3 = Color3.fromRGB(0, 0, 0),
-	BackgroundTransparency = 0.3,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 50,
-	Parent = gui,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0, 8) }),
-	new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingBottom = UDim.new(0, 8) })
-})
-
--- FPS en violet
-local fpsLabel = new("TextLabel", {
-	Name = "FPS",
-	Position = UDim2.fromOffset(0, 0),
-	Size = UDim2.new(1, 0, 0, 16),
-	BackgroundTransparency = 1,
-	Text = "FPS: 60",
-	Font = Enum.Font.GothamBold,
-	TextSize = 13,
-	TextColor3 = PURPLE,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	ZIndex = 51,
-	Parent = statsUI,
-})
-
--- Ping en blanc/gris
-local pingLabel = new("TextLabel", {
-	Name = "Ping",
-	Position = UDim2.fromOffset(0, 18),
-	Size = UDim2.new(1, 0, 0, 16),
-	BackgroundTransparency = 1,
-	Text = "Ping: 0ms",
-	Font = Enum.Font.GothamBold,
-	TextSize = 13,
-	TextColor3 = TEXT,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	ZIndex = 51,
-	Parent = statsUI,
-})
-
-local statsEnabled = false
-local statsConnection = nil
-
-local function startStats()
-	if statsEnabled then return end
-	statsEnabled = true
-	statsUI.Visible = true
-	
-	-- Variables pour calculer les FPS
-	local lastTime = tick()
-	local frameCount = 0
-	local fps = 0
-	
-	statsConnection = RunService.RenderStepped:Connect(function()
-		-- Calcul des FPS
-		frameCount = frameCount + 1
-		local currentTime = tick()
-		local deltaTime = currentTime - lastTime
-		
-		if deltaTime >= 1 then
-			fps = math.floor(frameCount / deltaTime)
-			frameCount = 0
-			lastTime = currentTime
-			
-			-- Mise à jour du FPS (toujours en violet)
-			fpsLabel.Text = "FPS: " .. fps
-		end
-		
-		-- Calcul du Ping
-		local ping = math.floor(player:GetNetworkPing() * 1000)
-		pingLabel.Text = "Ping: " .. ping .. "ms"
-	end)
-	
-	local onText = currentLang == "en" and "Stats ENABLED" or "Stats ACTIVÉ"
-	toast(onText)
-end
-
-local function stopStats()
-	if not statsEnabled then return end
-	statsEnabled = false
-	statsUI.Visible = false
-	
-	if statsConnection then
-		statsConnection:Disconnect()
-		statsConnection = nil
-	end
-	
-	local offText = currentLang == "en" and "Stats DISABLED" or "Stats DÉSACTIVÉ"
-	toast(offText)
-end
-
--- =========================================================
--- MENU PRINCIPAL
--- =========================================================
-local scale = new("UIScale", { Scale = 0 })
-local main = new("Frame", {
-	Name = "Main",
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(WIDTH, totalHeight),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Visible = false,
-	Parent = gui,
-}, { scale })
-
-for _, layer in ipairs({
-	{ grow = 24, t = 0.93 },
-	{ grow = 14, t = 0.88 },
-	{ grow = 6, t = 0.8 },
-}) do
-	new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.5, 4),
-		Size = UDim2.new(1, layer.grow, 1, layer.grow),
-		BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = layer.t,
-		BorderSizePixel = 0,
-		ZIndex = 0,
-		Parent = main,
-	}, { new("UICorner", { CornerRadius = UDim.new(0, CORNER + layer.grow / 2) }) })
-end
-
-local backgroundFrame = new("Frame", {
-	Name = "Background",
-	Size = UDim2.fromScale(1, 1),
-	BackgroundColor3 = Color3.fromRGB(0, 0, 0),
-	BackgroundTransparency = BG_TRANSPARENCY,
-	BorderSizePixel = 0,
-	ZIndex = 1,
-	Parent = main,
-}, { new("UICorner", { CornerRadius = UDim.new(0, CORNER) }) })
-
--- Zone de fond noir sous les boutons (pas transparente)
-new("Frame", {
-	Name = "ContentBackground",
-	Position = UDim2.fromOffset(0, BANNER_H + HEADER_H + TABS_H),
-	Size = UDim2.new(1, 0, 0, HEIGHT_ROWS * ROW_H),
-	BackgroundColor3 = Color3.fromRGB(0, 0, 0),
-	BackgroundTransparency = BG_TRANSPARENCY,
-	BorderSizePixel = 0,
-	ZIndex = 1,
-	Parent = main,
-})
-
--- ===== Bannière =====
-local banner = new("Frame", {
-	Name = "Banner",
-	Size = UDim2.new(1, 0, 0, BANNER_H + CORNER),
-	BackgroundColor3 = Color3.new(1, 1, 1),
-	BorderSizePixel = 0,
-	ClipsDescendants = true,
-	ZIndex = 2,
-	Parent = main,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0, CORNER) }),
-	new("UIGradient", {
-		Rotation = 90,
-		Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 8, 34)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(5, 3, 10)),
-		}),
-	}),
-})
-
-local rng = Random.new(1313)
-for _ = 1, 45 do
-	local size = rng:NextInteger(1, 3)
-	new("Frame", {
-		Size = UDim2.fromOffset(size, size),
-		Position = UDim2.fromScale(rng:NextNumber(0, 1), rng:NextNumber(0, 1)),
-		BackgroundColor3 = Color3.fromRGB(190, 140, 255),
-		BackgroundTransparency = rng:NextNumber(0.75, 0.95),
-		BorderSizePixel = 0,
-		ZIndex = 2,
-		Parent = banner,
-	}, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-end
-
-new("Frame", {
-	Size = UDim2.fromScale(1, 1),
-	BackgroundColor3 = Color3.new(0, 0, 0),
-	BorderSizePixel = 0,
-	ZIndex = 3,
-	Parent = banner,
-}, {
-	new("UIGradient", {
-		Rotation = 90,
-		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(0.55, 1),
-			NumberSequenceKeypoint.new(0.8, 0.35),
-			NumberSequenceKeypoint.new(1, 0),
-		}),
-	}),
-})
-
-local titleShadow = new("TextLabel", {
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 3, 0, BANNER_H / 2 + 3),
-	Size = UDim2.new(1, 0, 0, BANNER_H),
-	BackgroundTransparency = 1,
-	Text = MENU_NAME,
-	Font = Enum.Font.Creepster,
-	TextSize = 56,
-	TextColor3 = Color3.fromRGB(95, 40, 180),
-	ZIndex = 4,
-	Parent = banner,
-})
-
-local titleMain = new("TextLabel", {
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0, BANNER_H / 2),
-	Size = UDim2.new(1, 0, 0, BANNER_H),
-	BackgroundTransparency = 1,
-	Text = MENU_NAME,
-	Font = Enum.Font.Creepster,
-	TextSize = 56,
-	TextColor3 = TEXT,
-	ZIndex = 5,
-	Parent = banner,
-}, {
-	new("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1.5, Transparency = 0.3 }),
-})
-
--- ===== Paramètres Image =====
-local paramBannerImage = nil
-local paramImageAssets = {}
-
-local function ParamLoadImage(name)
-	if paramImageAssets[name] then return paramImageAssets[name] end
-	local url = IMAGE_URLS[name]
-	if not url then return nil end
-	
-	local ok, body = pcall(function()
-		if request then
-			local r = request({Url = url, Method = "GET"})
-			if r and r.StatusCode == 200 then return r.Body end
-			error("http "..tostring(r and r.StatusCode))
-		elseif http_request then
-			return http_request({Url = url, Method = "GET"}).Body
-		elseif game.HttpGet then
-			return game:HttpGet(url, true)
-		end
-		error("no http")
-	end)
-	if not ok then return nil end
-	
-	local filename = "mulba_banner_" .. name:gsub("%s+", "_") .. ".png"
-	pcall(writefile, filename, body)
-	local ok2, a = pcall(getcustomasset, filename)
-	if ok2 and a then
-		paramImageAssets[name] = a
-		return a
+		current = current.Parent
 	end
 	return nil
 end
 
-local function ApplyBannerImageDirect(name)
-	if name == "Par défaut" then
-		RestoreBannerText()
+-- True when nothing solid (vehicles aside) lies between origin and targetPos.
+local function silentLineClear(origin, targetPos, ignore)
+	local list = {}
+	for _, instance in ipairs(ignore) do
+		table.insert(list, instance)
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	for _ = 1, 6 do
+		params.FilterDescendantsInstances = list
+		local result = workspace.Raycast(workspace, origin, targetPos - origin, params)
+		if not result then
+			return true
+		end
+		local vehicle = silentVehicleOf(result.Instance)
+		if not vehicle then
+			return false
+		end
+		table.insert(list, vehicle)
+	end
+	return false
+end
+
+-- The chosen part (Head or Body) of the enemy nearest to the cursor inside the FOV circle, or nil.
+-- First point past the last vehicle standing on the line origin -> targetPos (nil when the line has none).
+-- Dot-calls only: this runs inside the __namecall hook.
+local function silentPastVehicles(origin, targetPos, ignore)
+	local list = {}
+	for _, instance in ipairs(ignore) do
+		table.insert(list, instance)
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local direction = (targetPos - origin).Unit
+	local pastPoint = nil
+	for _ = 1, 4 do
+		params.FilterDescendantsInstances = list
+		local result = workspace.Raycast(workspace, origin, targetPos - origin, params)
+		if not result then
+			break
+		end
+		local vehicle = silentVehicleOf(result.Instance)
+		if not vehicle then
+			silentStats.lastBlocker = result.Instance.GetFullName(result.Instance)
+			break
+		end
+		-- Exit point: cast back from the target against this vehicle only.
+		local back = RaycastParams.new()
+		back.FilterType = Enum.RaycastFilterType.Include
+		back.FilterDescendantsInstances = { vehicle }
+		local exit = workspace.Raycast(workspace, targetPos, origin - targetPos, back)
+		pastPoint = (exit and exit.Position or result.Position) + direction * 0.6
+		table.insert(list, vehicle)
+	end
+	return pastPoint
+end
+
+-- Short text of everything solid between origin and targetPos ("car:Spark" for vehicles). Dot-calls only.
+local function silentTrace(origin, targetPos, ignore)
+	local list = {}
+	for _, instance in ipairs(ignore) do
+		table.insert(list, instance)
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local names = {}
+	for _ = 1, 5 do
+		params.FilterDescendantsInstances = list
+		local result = workspace.Raycast(workspace, origin, targetPos - origin, params)
+		if not result then
+			break
+		end
+		local vehicle = silentVehicleOf(result.Instance)
+		local label
+		if vehicle then
+			label = "car:" .. vehicle.Name
+			table.insert(list, vehicle)
+		else
+			local part = result.Instance
+			label = part.Name .. "<" .. (part.Parent and part.Parent.Name or "?")
+			table.insert(list, part)
+		end
+		table.insert(names, ("%s@%.0f"):format(label, (result.Position - origin).Magnitude))
+	end
+	return #names > 0 and table.concat(names, " | ") or "clear"
+end
+
+local function silentTarget(camera, origin, forcePart)
+	local cursor = Config.SilentAimFixedCenter and camera.ViewportSize / 2 or UserInputService.GetMouseLocation(UserInputService)
+	local best, bestPixels = nil, Config.SilentAimFov
+	for _, player in ipairs(Players.GetPlayers(Players)) do
+		if player == localPlayer or silentFriendly(player) then
+			continue
+		end
+		local character = player.Character
+		local humanoid = character and character.FindFirstChildOfClass(character, "Humanoid")
+		local head = nil
+		if character then
+			-- The game's characters carry their own hit parts (RRHitHead, Hitbox_Chest...); aim at those
+			-- when they exist, since they are what a shot is most likely checked against.
+			if (forcePart or Config.SilentAimPart) == "Body" then
+				head = character.FindFirstChild(character, "Hitbox_Chest")
+					or character.FindFirstChild(character, "UpperTorso")
+					or character.FindFirstChild(character, "Torso")
+					or character.FindFirstChild(character, "HumanoidRootPart")
+			else
+				head = character.FindFirstChild(character, "RRHitHead")
+					or character.FindFirstChild(character, "Head")
+			end
+		end
+		if not (humanoid and head) or humanoid.Health <= 0 then
+			continue
+		end
+		if (head.Position - origin).Magnitude > Config.SilentAimMaxDistance then
+			continue
+		end
+		local screen, onScreen = camera.WorldToViewportPoint(camera, head.Position)
+		if not onScreen or screen.Z <= 0 then
+			continue
+		end
+		local pixels = (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
+		if pixels < bestPixels then
+			local visible = true
+			if Config.SilentAimVisibleOnly then
+				-- A shot toward someone behind a wall would only hit the wall: skip him.
+				local ignore = { character }
+				if localPlayer.Character then
+					table.insert(ignore, localPlayer.Character)
+				end
+				visible = silentLineClear(origin, head.Position, ignore)
+			end
+			if visible then
+				best, bestPixels = head, pixels
+			end
+		end
+	end
+	return best
+end
+
+-- Short text for a remote argument, so the log shows what the weapon sends (positions, directions...).
+local function silentDescribe(value, depth)
+	local kind = typeof(value)
+	if kind == "Vector3" then
+		return ("V3(%.1f,%.1f,%.1f)"):format(value.X, value.Y, value.Z)
+	elseif kind == "CFrame" then
+		local position = value.Position
+		return ("CF(%.1f,%.1f,%.1f)"):format(position.X, position.Y, position.Z)
+	elseif kind == "Instance" then
+		return "Inst:" .. value.Name
+	elseif kind == "number" then
+		return ("%.2f"):format(value)
+	elseif kind == "string" then
+		return '"' .. string.sub(value, 1, 16) .. '"'
+	elseif kind == "boolean" then
+		return tostring(value)
+	elseif kind == "table" then
+		if depth >= 1 then
+			return "table"
+		end
+		local parts, count = {}, 0
+		for k, v in pairs(value) do
+			count += 1
+			if count <= 4 then
+				table.insert(parts, tostring(k) .. "=" .. silentDescribe(v, depth + 1))
+			end
+		end
+		return "{" .. table.concat(parts, ",") .. (count > 4 and ",..." or "") .. "}"
+	end
+	return kind
+end
+
+-- Target for the current shot: the best one now, else the one used < 0.6 s ago if it is still alive.
+local function silentPickSticky(camera, origin)
+	local head = silentTarget(camera, origin)
+	if head then
+		silentLastHead, silentLastAt = head, os.clock()
+		return head
+	end
+	local last = silentLastHead
+	if last and last.Parent and os.clock() - silentLastAt < 0.6 then
+		local humanoid = last.Parent.FindFirstChildOfClass(last.Parent, "Humanoid")
+		if humanoid and humanoid.Health > 0 then
+			return last
+		end
+	end
+	return nil
+end
+
+-- Point a shot is sent at: the hit part, moved ahead along the target's velocity (see SilentAimLead).
+-- Dot-calls only: this runs inside the __namecall hook.
+local function silentAimPoint(head)
+	local aimPos = head.Position
+	local speed, leadDistance = 0, 0
+	if Config.SilentAimLead > 0 then
+		local root = head.Parent and head.Parent.FindFirstChild(head.Parent, "HumanoidRootPart")
+		local velocity = root and root.AssemblyLinearVelocity
+		if velocity and velocity.Magnitude == velocity.Magnitude then
+			speed = velocity.Magnitude
+			local shift = velocity * (silentPingSeconds * Config.SilentAimLead)
+			if shift.Magnitude > 10 then
+				shift = shift.Unit * 10
+			end
+			leadDistance = shift.Magnitude
+			aimPos = aimPos + shift
+		end
+	end
+	return aimPos, speed, leadDistance
+end
+
+-- The weapon's real shot: FireServer("shoot", origin, nil, nil, nil, { at = ..., direction = Vector3, version = 2 }),
+-- seen in the log of this game. The direction in the last table is turned toward the target.
+local function silentRewriteShoot(args)
+	local origin, info = args[2], args[6]
+	if args[1] ~= "shoot" or typeof(origin) ~= "Vector3" or type(info) ~= "table" or typeof(info.direction) ~= "Vector3" then
+		return nil
+	end
+	silentStats.shoots += 1
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return nil
+	end
+	local head = silentPickSticky(camera, origin)
+	if not head then
+		silentStats.noTarget += 1
+		return nil
+	end
+	local newInfo = {}
+	for key, value in pairs(info) do
+		newInfo[key] = value
+	end
+	local aimPos, speed, leadDistance = silentAimPoint(head)
+	local wanted = (aimPos - origin).Unit
+	-- Angle between the direction the game was going to send and the one toward the target.
+	local angle = math.deg(math.acos(math.clamp(info.direction.Unit:Dot(wanted), -1, 1)))
+	silentStats.lastAngle = angle
+	local limit = Config.SilentAimMaxAngle
+	if Config.SilentAimAutoAngle and silentAutoCap then
+		limit = math.min(limit, silentAutoCap)
+	end
+	if angle > limit then
+		silentStats.tooWide += 1 -- too wide a turn: sent as is, a refused shot is worse than a normal one
+		return nil
+	end
+	local targetHumanoid = head.Parent and head.Parent.FindFirstChildOfClass(head.Parent, "Humanoid")
+	local ignoreList = { head.Parent }
+	if localPlayer.Character then
+		table.insert(ignoreList, localPlayer.Character)
+	end
+	local record = {
+		at = os.clock(), target = head.Parent and head.Parent.Name or "?", dist = (head.Position - origin).Magnitude,
+		angle = angle, line = silentTrace(origin, head.Position, ignoreList), shifted = 0,
+		sit = targetHumanoid ~= nil and targetHumanoid.SeatPart ~= nil, rapid = Config.RapidFire,
+		speed = speed, lead = leadDistance,
+	}
+	table.insert(silentShots, record)
+	if #silentShots > 40 then
+		table.remove(silentShots, 1)
+	end
+	if targetHumanoid then
+		table.insert(silentPending, {
+			at = os.clock(), humanoid = targetHumanoid, health = targetHumanoid.Health, bucket = math.floor(angle / 5),
+			record = record,
+		})
+	end
+	newInfo.direction = wanted * info.direction.Magnitude
+	local newArgs = table.pack(table.unpack(args, 1, args.n))
+	newArgs[6] = newInfo
+	if Config.SilentAimThroughCars then
+		local ignore = { head.Parent }
+		if localPlayer.Character then
+			table.insert(ignore, localPlayer.Character)
+		end
+		local past = silentPastVehicles(origin, head.Position, ignore)
+		if past and (past - origin).Magnitude <= Config.SilentAimShiftMax
+			and (past - origin).Magnitude < (head.Position - origin).Magnitude then
+			newArgs[2] = past
+			silentStats.carShifts = (silentStats.carShifts or 0) + 1
+			record.shifted = (past - origin).Magnitude
+		end
+	end
+	silentStats.shootsRedirected += 1
+	silentLog(("shoot redirected to %s (turn %.1f deg)"):format(head.Parent and head.Parent.Name or "?", angle))
+	return newArgs
+end
+
+-- The weapon also reports its aim after each shot: FireServer("aim", nil, direction, position). It is kept
+-- consistent with the redirected shot, in case the server compares the two.
+local function silentRewriteAim(args)
+	local direction, position = args[3], args[4]
+	if args[1] ~= "aim" or typeof(direction) ~= "Vector3" or typeof(position) ~= "Vector3" then
+		return nil
+	end
+	local camera = workspace.CurrentCamera
+	local head = camera and silentPickSticky(camera, position)
+	if not head then
+		return nil
+	end
+	local newArgs = table.pack(table.unpack(args, 1, args.n))
+	newArgs[3] = (silentAimPoint(head) - position).Unit * direction.Magnitude
+	return newArgs
+end
+
+-- method, self, args (table.pack of the call's arguments). Returns a new args table, or nil.
+local function silentHandler(method, self, args)
+	-- Custom gun sound: played the instant the weapon's real shot leaves, so there is no delay.
+	if Config.GunSound ~= "Off" and method == "FireServer" and args[1] == "shoot" and typeof(self) == "Instance" then
+		local sound = gunSoundObjects[Config.GunSound]
+		if sound and string.find(self.GetFullName(self), Config.SilentAimRemote, 1, true) then
+			sound.TimePosition = 0
+			sound.Play(sound)
+		end
+	end
+	if method == "FireServer" and typeof(self) == "Instance" then
+		if args[1] == "reload" then
+			table.insert(reloadTimes, { sent = os.clock() })
+			if #reloadTimes > 5 then
+				table.remove(reloadTimes, 1)
+			end
+		elseif args[1] == "shoot" then
+			local last = reloadTimes[#reloadTimes]
+			if last and not last.shot then
+				last.shot = os.clock() - last.sent
+			end
+		end
+	end
+	if not Config.SilentAim then
+		return nil
+	end
+	local firing = silentFiring()
+	if not firing then
+		return nil
+	end
+
+	local callerName = "?"
+	if getcallingscript then
+		local ok, caller = pcall(getcallingscript)
+		if ok and typeof(caller) == "Instance" then
+			callerName = caller.GetFullName(caller)
+			-- Roblox's own camera / controls stay untouched. The game's own client scripts may also live in
+			-- PlayerScripts, so that folder is NOT excluded as a whole any more (the weapon's remote and
+			-- hit scripts were hidden by it): only the PlayerModule and the core GUI are.
+			if (silentCoreGui and caller.IsDescendantOf(caller, silentCoreGui))
+				or (silentCorePackages and caller.IsDescendantOf(caller, silentCorePackages))
+				or string.find(callerName, "PlayerModule", 1, true) then
+				return nil
+			end
+		end
+	end
+
+	local targetName = typeof(self) == "Instance" and self.GetFullName(self) or "?"
+	if method == "FireServer" or method == "InvokeServer" then
+		-- Remotes: log the first 3 calls of each argument layout with their values (the aim data).
+		local types, values = {}, {}
+		for index = 1, math.min(args.n, 8) do
+			types[index] = typeof(args[index])
+			values[index] = silentDescribe(args[index], 0)
+		end
+		local key = method .. "|" .. targetName .. "|" .. table.concat(types, ",")
+		silentSeen[key] = (silentSeen[key] or 0) + 1
+		if silentSeen[key] <= 3 then
+			silentPrint(("[ESP] shot log: %s %s (%s)"):format(method, targetName, table.concat(values, " ")))
+		end
+		if method == "FireServer" and string.find(targetName, Config.SilentAimRemote, 1, true) then
+			if args[1] == "shoot" then
+				return silentRewriteShoot(args)
+			elseif args[1] == "aim" and Config.SilentAimRewriteAim then
+				return silentRewriteAim(args)
+			end
+		end
+	else
+		local key = method .. "|" .. targetName .. "|" .. callerName
+		if not silentSeen[key] then
+			silentSeen[key] = true
+			silentPrint(("[ESP] shot log: %s on %s from %s"):format(method, targetName, callerName))
+		end
+	end
+
+	if not SILENT_QUERY[method] or self ~= workspace then
+		return nil
+	end
+	silentStats.seen += 1
+
+	local origin, direction
+	if method == "Raycast" then
+		origin, direction = args[1], args[2]
+	elseif typeof(args[1]) == "Ray" then
+		origin, direction = args[1].Origin, args[1].Direction
+	end
+	if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
+		return nil
+	end
+
+	-- A shot starts near the camera / body, is long, and points where the camera looks.
+	local camera = workspace.CurrentCamera
+	local character = localPlayer.Character
+	local root = character and character.FindFirstChild(character, "HumanoidRootPart")
+	if not (camera and root) or direction.Magnitude < 30 then
+		silentStats.notShot += 1
+		return nil
+	end
+	local nearCamera = (origin - camera.CFrame.Position).Magnitude < 15
+	local nearBody = (origin - root.Position).Magnitude < 15
+	if not (nearCamera or nearBody) or direction.Unit:Dot(camera.CFrame.LookVector) < 0.9 then
+		silentStats.notShot += 1
+		return nil
+	end
+
+	local head = silentTarget(camera, origin)
+	if not head then
+		silentStats.noTarget += 1
+		return nil
+	end
+	silentStats.redirected += 1
+
+	local newDirection = (head.Position - origin).Unit * direction.Magnitude
+	local newArgs = table.pack(table.unpack(args, 1, args.n))
+	if method == "Raycast" then
+		newArgs[2] = newDirection
+	else
+		newArgs[1] = Ray.new(origin, newDirection)
+	end
+	silentLog(method .. " redirected to " .. (head.Parent and head.Parent.Name or "?") .. ", caller " .. callerName)
+	return newArgs
+end
+
+-- Camera rays: many weapons build their shot from Camera:ScreenPointToRay / ViewportPointToRay (the ray
+-- under the cursor). The original runs first, then its result is turned toward the target.
+local function silentRayHandler(self, ray)
+	if not (Config.SilentAim and Config.SilentAimCameraRays) or typeof(ray) ~= "Ray" then
+		return nil
+	end
+	local camera = workspace.CurrentCamera
+	if self ~= camera then
+		return nil
+	end
+	local firing = silentFiring()
+	if not firing then
+		return nil
+	end
+
+	local callerName = "?"
+	if getcallingscript then
+		local ok, caller = pcall(getcallingscript)
+		if ok and typeof(caller) == "Instance" then
+			callerName = caller.GetFullName(caller)
+			if (silentCoreGui and caller.IsDescendantOf(caller, silentCoreGui))
+				or (silentCorePackages and caller.IsDescendantOf(caller, silentCorePackages))
+				or string.find(callerName, "PlayerModule", 1, true) then
+				return nil -- Roblox's own scripts (camera, controls) stay untouched
+			end
+		end
+	end
+
+	local key = "CameraRay|" .. callerName
+	if not silentSeen[key] then
+		silentSeen[key] = true
+		silentPrint(("[ESP] shot log: camera ray from %s"):format(callerName))
+	end
+
+	silentStats.cameraRays += 1
+	local head = silentTarget(camera, ray.Origin)
+	if not head then
+		silentStats.noTarget += 1
+		return nil
+	end
+	silentStats.redirected += 1
+	silentLog("camera ray redirected to " .. (head.Parent and head.Parent.Name or "?") .. ", caller " .. callerName)
+	return Ray.new(ray.Origin, (head.Position - ray.Origin).Unit * ray.Direction.Magnitude)
+end
+
+-- Compact text of the calibration, e.g. "0-5:3/4 5-10:1/5 | cap 10".
+local function silentBucketText()
+	local keys = {}
+	for bucket in pairs(silentBuckets) do
+		table.insert(keys, bucket)
+	end
+	table.sort(keys)
+	local parts = {}
+	for _, bucket in ipairs(keys) do
+		local entry = silentBuckets[bucket]
+		table.insert(parts, ("%d-%d:%d/%d"):format(bucket * 5, bucket * 5 + 5, entry.hits, entry.n))
+	end
+	local text = #parts > 0 and table.concat(parts, " ") or "no data yet"
+	return text .. (silentAutoCap and (" | cap " .. silentAutoCap .. " deg") or "")
+end
+
+-- Text report of the last shots (what stood on the line, whether the shot was moved past a car, whether the
+-- target lost health). Copied to the clipboard and written to Mulba_report.txt when the executor allows it.
+for _, attribute in ipairs({ "RRMag_0", "RRMag_1" }) do
+	local previous = localPlayer:GetAttribute(attribute)
+	table.insert(globalConnections, localPlayer:GetAttributeChangedSignal(attribute):Connect(function()
+		local value = localPlayer:GetAttribute(attribute)
+		local last = reloadTimes[#reloadTimes]
+		if last and not last.refill and type(value) == "number" and type(previous) == "number" and value > previous + 1 then
+			last.refill = os.clock() - last.sent
+		end
+		previous = value
+	end))
+end
+
+local function silentReport()
+	local out = {}
+	local state = shared.WrenchEspSilent
+	local ping = "?"
+	pcall(function()
+		ping = ("%.0f ms"):format(game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue())
+	end)
+	table.insert(out, ("Mulba report %s | ping %s | hook %s | silent %s"):format(os.date("%H:%M:%S"), ping, tostring(state and state.Installed), tostring(Config.SilentAim)))
+	table.insert(out, ("settings: part=%s fov=%s maxDist=%s maxAngle=%s visibleOnly=%s throughCars=%s rapid=%s x%s"):format(
+		tostring(Config.SilentAimPart), tostring(Config.SilentAimFov), tostring(Config.SilentAimMaxDistance),
+		tostring(Config.SilentAimMaxAngle), tostring(Config.SilentAimVisibleOnly), tostring(Config.SilentAimThroughCars),
+		tostring(Config.RapidFire), tostring(Config.RapidFireMultiplier)
+	))
+	table.insert(out, ("counters: SHOOT %d redirected %d tooWide %d noTarget %d carShifts %d | hits by turn: %s | last non-car blocker: %s"):format(
+		silentStats.shoots, silentStats.shootsRedirected, silentStats.tooWide, silentStats.noTarget,
+		silentStats.carShifts or 0, silentBucketText(), tostring(silentStats.lastBlocker)
+	))
+	-- Hit rate by distance and by target movement (only shots already judged).
+	local groups = {
+		{ "0-50", 0, 50 }, { "50-100", 50, 100 }, { "100-150", 100, 150 }, { "150+", 150, math.huge },
+	}
+	local summary = {}
+	for _, group in ipairs(groups) do
+		local still, stillHits, moving, movingHits = 0, 0, 0, 0
+		for _, shot in ipairs(silentShots) do
+			if shot.hit ~= nil and shot.dist >= group[2] and shot.dist < group[3] then
+				if (shot.speed or 0) > 2 then
+					moving += 1
+					movingHits += shot.hit and 1 or 0
+				else
+					still += 1
+					stillHits += shot.hit and 1 or 0
+				end
+			end
+		end
+		table.insert(summary, ("%s studs: still %d/%d, moving %d/%d"):format(group[1], stillHits, still, movingHits, moving))
+	end
+	table.insert(out, "hit rate | " .. table.concat(summary, " | ") .. (" | lead=%s ping=%.0f ms"):format(tostring(Config.SilentAimLead), silentPingSeconds * 1000))
+	for index, entry in ipairs(reloadTimes) do
+		table.insert(out, ("reload #%d: magazine refilled by the server after %s s | next shot sent after %s s"):format(
+			index,
+			entry.refill and ("%.2f"):format(entry.refill) or "?",
+			entry.shot and ("%.2f"):format(entry.shot) or "?"
+		))
+	end
+	local now = os.clock()
+	for index, shot in ipairs(silentShots) do
+		table.insert(out, ("#%d -%.0fs %s dist=%.0f turn=%.1f seated=%s rapid=%s shifted=%.1f speed=%.0f lead=%.1f | line: %s | hit=%s dmg=%s"):format(
+			index, now - shot.at, shot.target, shot.dist, shot.angle, tostring(shot.sit), tostring(shot.rapid), shot.shifted,
+			shot.speed or 0, shot.lead or 0,
+			shot.line, shot.hit == nil and "?" or tostring(shot.hit), shot.dmg and ("%.0f"):format(shot.dmg) or "?"
+		))
+	end
+	local text = table.concat(out, "\n")
+	print(text)
+	if setclipboard then
+		pcall(setclipboard, text)
+	end
+	if writefile then
+		pcall(writefile, "Mulba_report.txt", text)
+	end
+	return text
+end
+
+do
+	local lastSample = 0
+	table.insert(globalConnections, RunService.Heartbeat:Connect(function()
+		local now = os.clock()
+		if now - lastSample < 0.5 then
+			return
+		end
+		lastSample = now
+		local ok, value = pcall(function()
+			return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+		end)
+		if ok and type(value) == "number" and value >= 0 and value < 2000 then
+			silentPingSeconds = value / 1000
+		end
+	end))
+end
+
+table.insert(globalConnections, RunService.Heartbeat:Connect(function()
+	local now = os.clock()
+	local changed = false
+	for index = #silentPending, 1, -1 do
+		local pending = silentPending[index]
+		if now - pending.at >= 0.6 then
+			table.remove(silentPending, index)
+			local humanoid = pending.humanoid
+			local hit = humanoid.Parent ~= nil and (humanoid.Health < pending.health - 0.5 or humanoid.Health <= 0)
+			local entry = silentBuckets[pending.bucket]
+			if not entry then
+				entry = { n = 0, hits = 0 }
+				silentBuckets[pending.bucket] = entry
+			end
+			entry.n += 1
+			if hit then
+				entry.hits += 1
+			end
+			if pending.record then
+				pending.record.hit = hit
+				pending.record.dmg = pending.health - humanoid.Health
+			end
+			changed = true
+		end
+	end
+	if changed then
+		-- Lower the cap to the narrowest 5-degree bucket that keeps failing, unless a wider bucket works.
+		local widestWorking = -1
+		for bucket, entry in pairs(silentBuckets) do
+			if entry.n >= 3 and entry.hits / entry.n >= 0.5 and bucket > widestWorking then
+				widestWorking = bucket
+			end
+		end
+		-- If no shot ever took health, the health check itself is probably not seeing this game's damage:
+		-- then the statistics say nothing and no cap is set.
+		local anyHit = false
+		for _, entry in pairs(silentBuckets) do
+			if entry.hits > 0 then
+				anyHit = true
+			end
+		end
+		local cap = nil
+		for bucket, entry in pairs(anyHit and silentBuckets or {}) do
+			if bucket > widestWorking and entry.n >= 4 and entry.hits / entry.n < 0.34 then
+				if not cap or bucket * 5 < cap then
+					cap = bucket * 5
+				end
+			end
+		end
+		if cap then
+			silentAutoCap = math.max(cap, 5)
+		end
+	end
+end))
+
+if shared.WrenchEspBullet2 then
+	shared.WrenchEspBullet2.Handler = nil -- an older build's hook, if any, becomes a pass-through
+end
+local silentState = shared.WrenchEspSilent
+if not silentState then
+	silentState = {}
+	if hookmetamethod and getnamecallmethod and checkcaller then
+		local oldNamecall
+		local function hook(self, ...)
+			local method = getnamecallmethod()
+			local handler = silentState.Handler
+			if handler and SILENT_RESULT[method] and not checkcaller() then
+				-- Run the original first, then adjust its result (nothing below changes the call itself).
+				local ray = oldNamecall(self, ...)
+				local rayHandler = silentState.RayHandler
+				if rayHandler then
+					local ok, newRay = pcall(rayHandler, self, ray)
+					if ok and newRay then
+						return newRay
+					end
+				end
+				return ray
+			end
+			if handler and (SILENT_QUERY[method] or SILENT_LOGGED[method]) and not checkcaller() then
+				local args = table.pack(...)
+				local ok, newArgs = pcall(handler, method, self, args)
+				if setnamecallmethod then
+					setnamecallmethod(method)
+				end
+				if ok and newArgs then
+					return oldNamecall(self, table.unpack(newArgs, 1, newArgs.n))
+				end
+			end
+			return oldNamecall(self, ...)
+		end
+		local installed = pcall(function()
+			oldNamecall = hookmetamethod(game, "__namecall", newcclosure and newcclosure(hook) or hook)
+		end)
+		silentState.Installed = installed and oldNamecall ~= nil
+	end
+	shared.WrenchEspSilent = silentState
+end
+silentState.Handler = silentHandler
+silentState.RayHandler = silentRayHandler
+silentPrint(("[ESP] silent aim hook installed: %s"):format(tostring(silentState.Installed)))
+if not silentState.Installed then
+	quietLog("[ESP] silent aim: hookmetamethod unavailable in this executor, option does nothing")
+end
+
+------------------------------------------------------------------------------------------------
+-- Aimbot: turns the camera toward the torso of the target chosen like the silent aim does (same FOV
+-- circle, same friend filter, same wall check). Runs after the game's own camera script each frame.
+------------------------------------------------------------------------------------------------
+
+local aimbotLocked = nil -- the head the camera is locked on; kept until it dies, hides or you stop aiming
+
+local function aimbotStillValid(camera, head)
+	if not (head and head.Parent) then
+		return false
+	end
+	local humanoid = head.Parent:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return false
+	end
+	local origin = camera.CFrame.Position
+	local offset = head.Position - origin
+	if offset.Magnitude > Config.SilentAimMaxDistance then
+		return false
+	end
+	return silentLineClear(origin, head.Position, { localPlayer.Character, head.Parent })
+end
+
+RunService:BindToRenderStep("WrenchEspAimbot", Enum.RenderPriority.Camera.Value + 1, function()
+	local aiming = not Config.AimbotOnlyWhenAiming
+		or padAiming
+		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+	if not Config.Aimbot or not aiming or UserInputService:GetFocusedTextBox() ~= nil then
+		aimbotLocked = nil
 		return
 	end
-	
-	local asset = ParamLoadImage(name)
-	if not asset then return end
-
-	if not paramBannerImage then
-		paramBannerImage = new("ImageLabel", {
-			Name = "ParamBannerImage",
-			Size = UDim2.fromScale(1, 1),
-			Position = UDim2.fromScale(0, 0),
-			BackgroundTransparency = 1,
-			ImageTransparency = 0,
-			ScaleType = Enum.ScaleType.Crop,
-			Image = asset,
-			ZIndex = 6,
-			Parent = banner,
-		})
-		new("UICorner", { CornerRadius = UDim.new(0, CORNER) }).Parent = paramBannerImage
-	else
-		paramBannerImage.Image = asset
-		paramBannerImage.Visible = true
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return
 	end
-	titleShadow.Visible = false
-	titleMain.Visible = false
-end
-
-local function RestoreBannerText()
-	if paramBannerImage then paramBannerImage.Visible = false end
-	titleShadow.Visible = true
-	titleMain.Visible = true
-end
-
-if config.background and config.background ~= "Par défaut" then
-	ApplyBannerImageDirect(config.background)
-end
-
--- Activation auto des options sauvegardées
-if config.minimap then startRadar() end
-if config.playerlist then startPlayerList() end
-if config.stats then startStats() end
-
-task.spawn(function()
-	while true do
-		task.wait(0.25)
-		if paramBannerImage and paramBannerImage.Visible then
-			if paramBannerImage.Image == "" or paramBannerImage.Image == nil then
-				local currentAsset = nil
-				for _, a in pairs(paramImageAssets) do currentAsset = a; break end
-				if currentAsset then paramBannerImage.Image = currentAsset end
-			end
-		end
+	-- Keep the same head while it stays valid (no switching, no sliding); pick a new one only if it is lost.
+	if not aimbotStillValid(camera, aimbotLocked) then
+		aimbotLocked = silentTarget(camera, camera.CFrame.Position, "Body")
 	end
+	if not aimbotLocked then
+		return
+	end
+	local current = camera.CFrame
+	local wanted = CFrame.lookAt(current.Position, aimbotLocked.Position)
+	local smoothing = math.clamp(Config.AimbotSmoothing, 0.02, 1)
+	camera.CFrame = smoothing >= 1 and wanted or current:Lerp(wanted, smoothing)
 end)
-
--- ===== Barre de titre =====
-local header = new("Frame", {
-	Position = UDim2.fromOffset(0, BANNER_H),
-	Size = UDim2.new(1, 0, 0, HEADER_H),
-	BackgroundColor3 = HEADER_COLOR,
-	BorderSizePixel = 0,
-	ZIndex = 2,
-	Parent = main,
+table.insert(globalConnections, {
+	Disconnect = function()
+		pcall(function()
+			RunService:UnbindFromRenderStep("WrenchEspAimbot")
+		end)
+	end,
 })
 
-local tabButtonsContainer = new("Frame", {
-	Size = UDim2.fromScale(1, 1),
-	BackgroundTransparency = 1,
-	ZIndex = 3,
-	Parent = header,
-}, {
-	new("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
-		HorizontalAlignment = Enum.HorizontalAlignment.Center,
-		VerticalAlignment = Enum.VerticalAlignment.Center,
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Padding = UDim.new(0, 10),
-	})
-})
+------------------------------------------------------------------------------------------------
+-- No recoil: the game keeps each weapon's recoil in ReplicatedStorage.RobRushWeapons modules
+-- (seen in the weapon dump: a number `recoil`, and a `recoil` table with the per-shot pattern `off`
+-- and `bullet`). Those values are set to 0 in Config, RRData and GunFeel, and restored when the
+-- option is turned off or the script is unloaded. The game may read them only when a weapon is
+-- equipped (re-equip it after turning this on), and the server does not use them.
+------------------------------------------------------------------------------------------------
 
-local headerTabs = {}
-for _, tabData in ipairs(TABS) do
-	local btn = new("TextButton", {
-		Name = tabData.name,
-		Size = UDim2.fromOffset(80, 30),
-		BackgroundTransparency = 1,
-		Text = tabData.name,
-		Font = Enum.Font.GothamBold,
-		TextSize = 16,
-		TextColor3 = TEXT,
-		TextTransparency = 0.5,
-		ZIndex = 4,
-		Parent = tabButtonsContainer,
-	})
-	headerTabs[tabData.name] = { btn = btn }
-end
+local recoilSaved = {} -- { { t = table, k = key, v = original value } }
+local recoilApplied = false
+local recoilWarned = false
 
--- ===== Rows =====
-local listTop = BANNER_H + HEADER_H + TABS_H
-local rows = {}
-local catalogueRows = {}
-local mmRows = {}
-local gwRows = {}
-local paramRows = {}
-local bgRows = {}
-local configRows = {}
-local playerListContainer = nil
-local bgContainer = nil
-local configContainer = nil
-local settingButtons = {}
-
-for i = 1, itemCount do
-	local item = TABS[1].items[i]
-	local row = new("TextButton", {
-		Position = UDim2.fromOffset(0, listTop + (i - 1) * ROW_H),
-		Size = UDim2.new(1, 0, 0, ROW_H),
-		BackgroundColor3 = ROW,
-		BackgroundTransparency = ROW_TRANSPARENCY,
-		BorderSizePixel = 0,
-		AutoButtonColor = false,
-		Text = "",
-		ZIndex = 2,
-		Parent = main,
-	})
-	local bar = new("Frame", {
-		Size = UDim2.new(0, 3, 1, 0),
-		BackgroundColor3 = PURPLE,
-		BorderSizePixel = 0,
-		Visible = false,
-		ZIndex = 3,
-		Parent = row,
-	})
-	local label = new("TextLabel", {
-		Position = UDim2.fromOffset(18, 0),
-		Size = UDim2.new(1, -100, 1, 0),
-		BackgroundTransparency = 1,
-		Text = item.name,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 15,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = item.comingSoon and Color3.fromRGB(150, 150, 160) or TEXT,
-		ZIndex = 3,
-		Parent = row,
-	})
-	local arrow = new("TextLabel", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -12, 0.5, 0),
-		Size = UDim2.fromOffset(16, 16),
-		BackgroundTransparency = 1,
-		Text = "<",
-		Font = Enum.Font.GothamBold,
-		TextSize = 14,
-		TextColor3 = item.comingSoon and Color3.fromRGB(120, 120, 130) or TEXT,
-		ZIndex = 3,
-		Parent = row,
-	})
-	local badge
-	if item.comingSoon then
-		badge = new("TextLabel", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -40, 0.5, 0),
-			Size = UDim2.fromOffset(64, 18),
-			BackgroundColor3 = Color3.fromRGB(30, 14, 50),
-			BorderSizePixel = 0,
-			Text = "À VENIR",
-			Font = Enum.Font.GothamBold,
-			TextSize = 9,
-			TextColor3 = SOON_COLOR,
-			ZIndex = 3,
-			Parent = row,
-		}, { new("UICorner", { CornerRadius = UDim.new(0, 6) }) })
+local function applyNoRecoil()
+	local root = game:GetService("ReplicatedStorage"):FindFirstChild("RobRushWeapons")
+	if not root then
+		return false
 	end
-	rows[i] = { frame = row, bar = bar, label = label, arrow = arrow, badge = badge, item = item }
-end
-
-local function buildSubRows(items, store)
-	for i = 1, #items do
-		local item = items[i]
-		local row = new("TextButton", {
-			Position = UDim2.fromOffset(0, listTop + (i - 1) * ROW_H),
-			Size = UDim2.new(1, 0, 0, ROW_H),
-			BackgroundColor3 = ROW,
-			BackgroundTransparency = ROW_TRANSPARENCY,
-			BorderSizePixel = 0,
-			AutoButtonColor = false,
-			Text = "",
-			ZIndex = 2,
-			Visible = false,
-			Parent = main,
-		})
-		local bar = new("Frame", {
-			Size = UDim2.new(0, 3, 1, 0),
-			BackgroundColor3 = PURPLE,
-			BorderSizePixel = 0,
-			Visible = false,
-			ZIndex = 3,
-			Parent = row,
-		})
-		local label = new("TextLabel", {
-			Position = UDim2.fromOffset(18, 0),
-			Size = UDim2.new(1, -100, 1, 0),
-			BackgroundTransparency = 1,
-			Text = item.name,
-			Font = Enum.Font.GothamMedium,
-			TextSize = 15,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		local arrow = new("TextLabel", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -12, 0.5, 0),
-			Size = UDim2.fromOffset(16, 16),
-			BackgroundTransparency = 1,
-			Text = "<",
-			Font = Enum.Font.GothamBold,
-			TextSize = 14,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		store[i] = { frame = row, bar = bar, label = label, arrow = arrow, item = item }
-	end
-end
-
-buildSubRows(CATALOGUE_ITEMS, catalogueRows)
-buildSubRows(MM_ITEMS, mmRows)
-buildSubRows(GW_ITEMS, gwRows)
-buildSubRows(BG_ITEMS, bgRows)
-buildSubRows(CONFIG_ITEMS, configRows)
-
-local profileButtons = {}
-
--- =========================================================
--- LISTE DES JOUEURS (PLAYERS - ONGLET)
--- =========================================================
-playerListContainer = new("ScrollingFrame", {
-	Name = "PlayerList",
-	Position = UDim2.fromOffset(0, listTop),
-	Size = UDim2.new(1, 0, 0, HEIGHT_ROWS * ROW_H),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	CanvasSize = UDim2.new(0, 0, 0, 0),
-	ScrollBarThickness = 0,
-	ScrollBarImageColor3 = PURPLE,
-	Visible = false,
-	ZIndex = 2,
-	Parent = main,
-}, {
-	new("UIListLayout", {
-		Padding = UDim.new(0, 2),
-		SortOrder = Enum.SortOrder.LayoutOrder
-	})
-})
-
-local function getPlayerStatus(p)
-	local waiting = currentLang == "en" and "Waiting" or "En attente"
-	local dead = currentLang == "en" and "Dead" or "Mort"
-	local spectator = currentLang == "en" and "Spectator" or "Spectateur"
-	local afk = "AFK"
-	local inGame = currentLang == "en" and "In Game" or "En jeu"
-	
-	if not p or not p.Character then return waiting end
-	local hum = p.Character:FindFirstChildOfClass("Humanoid")
-	if not hum then return waiting end
-	if hum.Health <= 0 then return dead end
-	if p == player then return inGame end
-	if hum.SeatPart then
-		local seat = hum.SeatPart
-		if seat:IsA("VehicleSeat") and seat.Name:lower():find("spect") then return spectator end
-	end
-	local hrp = p.Character:FindFirstChild("HumanoidRootPart")
-	if hrp then
-		local currentPos = hrp.Position
-		if not p:GetAttribute("LastPos") then
-			p:SetAttribute("LastPos", currentPos)
-			p:SetAttribute("LastMoveTime", tick())
+	local changed, failed = 0, 0
+	local function zero(t, k)
+		local old = rawget(t, k)
+		if type(old) ~= "number" or old == 0 then
+			return
+		end
+		if pcall(function()
+			t[k] = 0
+		end) then
+			table.insert(recoilSaved, { t = t, k = k, v = old })
+			changed += 1
 		else
-			local lastPos = p:GetAttribute("LastPos")
-			local lastTime = p:GetAttribute("LastMoveTime")
-			if (currentPos - lastPos).Magnitude > 2 then
-				p:SetAttribute("LastPos", currentPos)
-				p:SetAttribute("LastMoveTime", tick())
-			else
-				if tick() - lastTime > 30 then return afk end
-			end
+			failed += 1
 		end
 	end
-	return inGame
-end
-
-local function refreshPlayerList()
-	-- Variable pour tracker le menu actuellement ouvert
-	local currentOpenDropdown = nil
-	
-	for _, child in ipairs(playerListContainer:GetChildren()) do
-		if child:IsA("TextButton") or child:IsA("Frame") then child:Destroy() end
-	end
-	local allPlayers = Players:GetPlayers()
-	table.sort(allPlayers, function(a, b) return a.Name < b.Name end)
-	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	for i, p in ipairs(allPlayers) do
-		if p == player then continue end
-		local row = new("Frame", {
-			Name = p.Name,
-			Size = UDim2.new(1, 0, 0, ROW_H),
-			BackgroundColor3 = ROW,
-			BackgroundTransparency = ROW_TRANSPARENCY,
-			BorderSizePixel = 0,
-			LayoutOrder = i,
-			ZIndex = 2,
-			Parent = playerListContainer,
-		})
-		
-		local avatar = new("ImageLabel", {
-			Position = UDim2.fromOffset(12, 6),
-			Size = UDim2.fromOffset(30, 30),
-			BackgroundColor3 = Color3.fromRGB(30, 30, 30),
-			BorderSizePixel = 0,
-			Image = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. p.UserId .. "&width=150&height=150&format=png",
-			ZIndex = 3,
-			Parent = row,
-		}, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-		
-		local nameLabel = new("TextLabel", {
-			Position = UDim2.fromOffset(52, 4),
-			Size = UDim2.new(1, -100, 0, 16),
-			BackgroundTransparency = 1,
-			Text = p.DisplayName,
-			Font = Enum.Font.GothamBold,
-			TextSize = 13,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		
-		local statusLabel = new("TextLabel", {
-			Position = UDim2.fromOffset(52, 21),
-			Size = UDim2.new(1, -80, 0, 14),
-			BackgroundTransparency = 1,
-			Text = "En jeu",
-			Font = Enum.Font.Gotham,
-			TextSize = 11,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextColor3 = Color3.fromRGB(180, 180, 195),
-			ZIndex = 3,
-			Parent = row,
-		})
-		
-		local distLabel = new("TextLabel", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -35, 0.5, 0),
-			Size = UDim2.new(0, 40, 1, 0),
-			BackgroundTransparency = 1,
-			Text = "",
-			Font = Enum.Font.Gotham,
-			TextSize = 11,
-			TextXAlignment = Enum.TextXAlignment.Right,
-			TextColor3 = Color3.fromRGB(180, 180, 195),
-			ZIndex = 3,
-			Parent = row,
-		})
-		
-		-- Bouton menu "<"
-		local menuButton = new("TextButton", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -8, 0.5, 0),
-			Size = UDim2.fromOffset(22, 32),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			Text = "<",
-			Font = Enum.Font.GothamBold,
-			TextSize = 14,
-			TextColor3 = PURPLE,
-			ZIndex = 10,
-			AutoButtonColor = false,
-			Parent = row,
-		})
-		
-		-- Menu déroulant (intégré dans la liste, caché par défaut)
-		local dropdownMenu = new("Frame", {
-			Name = "Dropdown_" .. p.Name,
-			Size = UDim2.new(1, 0, 0, 0),
-			BackgroundColor3 = ROW,
-			BackgroundTransparency = ROW_TRANSPARENCY,
-			BorderSizePixel = 0,
-			Visible = false,
-			ClipsDescendants = true,
-			LayoutOrder = i + 0.5,
-			ZIndex = 3,
-			Parent = playerListContainer,
-		}, {
-			new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }),
-			new("UIListLayout", {
-				Padding = UDim.new(0, 2),
-				SortOrder = Enum.SortOrder.LayoutOrder,
-			})
-		})
-		
-		-- Options du menu
-		local menuOptions = {
-			{ name = "Teleport" },
-			{ name = "Spectate" },
-			{ name = "Ride" },
-			{ name = "Copy Name" },
-		}
-		
-		local menuButtons = {}
-		
-		for j, option in ipairs(menuOptions) do
-			local optionBtn = new("TextButton", {
-				Size = UDim2.new(1, 0, 0, 28),
-				BackgroundColor3 = ROW,
-				BackgroundTransparency = ROW_TRANSPARENCY + 0.1,
-				BorderSizePixel = 0,
-				Text = option.name,
-				Font = Enum.Font.GothamMedium,
-				TextSize = 13,
-				TextColor3 = TEXT,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				AutoButtonColor = false,
-				LayoutOrder = j,
-				ZIndex = 4,
-				Parent = dropdownMenu,
-			}, {
-				new("UIPadding", { PaddingLeft = UDim.new(0, 12) })
-			})
-			
-			-- Hover effect
-			optionBtn.MouseEnter:Connect(function()
-				optionBtn.BackgroundTransparency = ROW_TRANSPARENCY - 0.1
-			end)
-			
-			optionBtn.MouseLeave:Connect(function()
-				optionBtn.BackgroundTransparency = ROW_TRANSPARENCY + 0.1
-			end)
-			
-			menuButtons[option.name] = optionBtn
-		end
-		
-		-- Variables pour le spectate
-		local isSpectating = false
-		local spectateConnection = nil
-		
-		-- Variables pour le ride
-		local isRiding = false
-		local rideLoop = nil
-		local rideWeld = nil
-		
-		-- Actions des options
-		menuButtons["Teleport"].MouseButton1Click:Connect(function()
-			local targetChar = p.Character
-			local myChar = player.Character
-			
-			if targetChar and myChar then
-				local targetRoot = targetChar:FindFirstChild("HumanoidRootPart")
-				local myRoot = myChar:FindFirstChild("HumanoidRootPart")
-				
-				if targetRoot and myRoot then
-					myRoot.CFrame = targetRoot.CFrame * CFrame.new(0, 0, 3)
-					toast("TP → " .. p.DisplayName)
-					dropdownMenu.Visible = false
-					dropdownMenu.Size = UDim2.new(1, 0, 0, 0)
-				end
-			end
-		end)
-		
-		menuButtons["Spectate"].MouseButton1Click:Connect(function()
-			if isSpectating then
-				if spectateConnection then
-					spectateConnection:Disconnect()
-					spectateConnection = nil
-				end
-				workspace.CurrentCamera.CameraSubject = player.Character and player.Character:FindFirstChild("Humanoid")
-				isSpectating = false
-				toast("SPEC OFF")
-			else
-				local targetChar = p.Character
-				if targetChar then
-					local targetHum = targetChar:FindFirstChild("Humanoid")
-					if targetHum then
-						workspace.CurrentCamera.CameraSubject = targetHum
-						isSpectating = true
-						toast("SPEC → " .. p.DisplayName)
-						
-						spectateConnection = targetHum.Died:Connect(function()
-							workspace.CurrentCamera.CameraSubject = player.Character and player.Character:FindFirstChild("Humanoid")
-							isSpectating = false
-						end)
+	local seen = {} -- shared by the three modules: a table reachable from two of them is changed once
+	for _, name in ipairs({ "Config", "RRData", "GunFeel" }) do
+		local module = root:FindFirstChild(name, true)
+		if module and module:IsA("ModuleScript") then
+			local ok, data = pcall(require, module)
+			if ok and type(data) == "table" then
+				local function walk(t, depth)
+					if seen[t] or depth > 6 then
+						return
 					end
-				end
-			end
-			dropdownMenu.Visible = false
-			dropdownMenu.Size = UDim2.new(1, 0, 0, 0)
-		end)
-		
-		menuButtons["Copy Name"].MouseButton1Click:Connect(function()
-			if setclipboard then
-				setclipboard(p.Name)
-				toast("Copié: " .. p.Name)
-			else
-				toast("Clipboard non disponible")
-			end
-			dropdownMenu.Visible = false
-			dropdownMenu.Size = UDim2.new(1, 0, 0, 0)
-		end)
-		
-		menuButtons["Ride"].MouseButton1Click:Connect(function()
-			if isRiding then
-				-- Arrêter le ride
-				if rideLoop then
-					rideLoop:Disconnect()
-					rideLoop = nil
-				end
-				if rideWeld then
-					rideWeld:Destroy()
-					rideWeld = nil
-				end
-				isRiding = false
-				
-				-- Remettre le personnage au sol
-				local myChar = player.Character
-				if myChar then
-					local myRoot = myChar:FindFirstChild("HumanoidRootPart")
-					if myRoot then
-						myRoot.Anchored = false
-					end
-				end
-				
-				toast("RIDE OFF")
-			else
-				-- Démarrer le ride
-				local targetChar = p.Character
-				local myChar = player.Character
-				
-				if targetChar and myChar then
-					local targetRoot = targetChar:FindFirstChild("HumanoidRootPart")
-					local myRoot = myChar:FindFirstChild("HumanoidRootPart")
-					local myHum = myChar:FindFirstChild("Humanoid")
-					
-					if targetRoot and myRoot and myHum then
-						isRiding = true
-						toast("RIDE → " .. p.DisplayName)
-						
-						-- Jouer l'emote
-						pcall(function()
-							local emoteId = "rbxassetid://86052354840008"
-							myHum:PlayEmote(emoteId)
-						end)
-						
-						-- TP sur le joueur
-						myRoot.CFrame = targetRoot.CFrame * CFrame.new(0, 2, 0)
-						
-						-- Loop pour rester sur les épaules
-						rideLoop = RunService.Heartbeat:Connect(function()
-							pcall(function()
-								if not targetChar or not targetChar.Parent or not myChar or not myChar.Parent then
-									if rideLoop then
-										rideLoop:Disconnect()
+					seen[t] = true
+					for k, v in pairs(t) do
+						if k == "recoil" then
+							if type(v) == "number" then
+								zero(t, k)
+							elseif type(v) == "table" then
+								for kk, vv in pairs(v) do
+									if kk == "off" and type(vv) == "table" then
+										for i in pairs(vv) do
+											zero(vv, i)
+										end
+									elseif kk == "bullet" then
+										zero(v, kk)
 									end
-									if rideWeld then
-										rideWeld:Destroy()
-									end
-									isRiding = false
+								end
+							end
+						elseif k == "spread" and type(v) == "table" then
+							-- weapon spread tables (aim / hip / move / air ...): every number inside goes to 0
+							local function zeroAll(tbl, level)
+								if level > 4 then
 									return
 								end
-								
-								local tRoot = targetChar:FindFirstChild("HumanoidRootPart")
-								local mRoot = myChar:FindFirstChild("HumanoidRootPart")
-								
-								if tRoot and mRoot then
-									-- Positionner sur les épaules (2 studs au-dessus)
-									mRoot.CFrame = tRoot.CFrame * CFrame.new(0, 2, 0)
-									mRoot.Velocity = Vector3.new(0, 0, 0)
+								for kk, vv in pairs(tbl) do
+									if type(vv) == "number" then
+										zero(tbl, kk)
+									elseif type(vv) == "table" then
+										zeroAll(vv, level + 1)
+									end
 								end
-							end)
-						end)
+							end
+							zeroAll(v, 0)
+						elseif (k == "spreadAim" or k == "spreadHip") and type(v) == "number" then
+							zero(t, k)
+						elseif type(v) == "table" then
+							walk(v, depth + 1)
+						end
+					end
+				end
+				pcall(walk, data, 0)
+			end
+		end
+	end
+	quietLog(("[ESP] no recoil: %d values set to 0, %d refused"):format(changed, failed))
+	if failed > 0 and not recoilWarned then
+		recoilWarned = true
+		quietLog("[ESP] no recoil: some tables are read-only")
+	end
+	return changed > 0
+end
+
+local function restoreRecoil()
+	for i = #recoilSaved, 1, -1 do -- last change first, so a value changed twice ends at the original
+		local entry = recoilSaved[i]
+		pcall(function()
+			entry.t[entry.k] = entry.v
+		end)
+	end
+	table.clear(recoilSaved)
+	recoilApplied = false
+end
+
+local recoilTimer = 0
+table.insert(globalConnections, RunService.Heartbeat:Connect(function(dt)
+	recoilTimer += dt
+	if recoilTimer < 0.5 then
+		return
+	end
+	recoilTimer = 0
+	if Config.NoRecoil and not recoilApplied then
+		recoilApplied = true -- one attempt per activation
+		applyNoRecoil()
+	elseif not Config.NoRecoil and recoilApplied then
+		restoreRecoil()
+	end
+end))
+
+------------------------------------------------------------------------------------------------
+-- Mute weapon sounds: every Sound whose name (or its parent's name) looks like a gun sound is set to
+-- volume 0, in workspace, SoundService and your PlayerGui, including ones the game creates later.
+-- This is a name guess (the game's real sound names are unknown): if a gun sound still plays, send me
+-- the sound's name; if another sound is muted by mistake, turn the option off. Original volumes are
+-- restored when the option is turned off or the script is unloaded.
+------------------------------------------------------------------------------------------------
+
+local MUTE_WORDS = {
+	"shot", "shoot", "gunshot", "gunfire", "dryfire", "firing", "gun", "reload", "rifle", "pistol",
+	"shotgun", "smg", "muzzle", "bullet", "silenc", "weapon", "sfx", "eject", "shell",
+}
+local muteSaved = {} -- [Sound] = { volume = original, conn = RBXScriptConnection }
+
+local function looksLikeWeaponSound(sound)
+	local text = string.lower(sound.Name .. " " .. (sound.Parent and sound.Parent.Name or ""))
+	for _, word in ipairs(MUTE_WORDS) do
+		if string.find(text, word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function muteSound(sound)
+	if muteSaved[sound] or not looksLikeWeaponSound(sound) then
+		return
+	end
+	local entry = { volume = sound.Volume }
+	muteSaved[sound] = entry
+	sound.Volume = 0
+	entry.conn = sound:GetPropertyChangedSignal("Volume"):Connect(function()
+		if Config.MuteWeaponSounds and sound.Volume > 0 then
+			sound.Volume = 0
+		end
+	end)
+end
+
+local function unmuteAll()
+	for sound, entry in pairs(muteSaved) do
+		if entry.conn then
+			entry.conn:Disconnect()
+		end
+		pcall(function()
+			sound.Volume = entry.volume
+		end)
+	end
+	table.clear(muteSaved)
+end
+
+local function muteRoots()
+	local roots = { workspace, game:GetService("SoundService") }
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+	if playerGui then
+		table.insert(roots, playerGui)
+	end
+	return roots
+end
+
+local function scanSounds()
+	for _, root in ipairs(muteRoots()) do
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("Sound") then
+				muteSound(d)
+			end
+		end
+	end
+end
+
+for _, root in ipairs(muteRoots()) do
+	table.insert(globalConnections, root.DescendantAdded:Connect(function(d)
+		if Config.MuteWeaponSounds and d:IsA("Sound") then
+			muteSound(d)
+		end
+	end))
+end
+
+local muteWasOn = false
+local muteTimer = 0
+table.insert(globalConnections, RunService.Heartbeat:Connect(function(dt)
+	muteTimer += dt
+	if muteTimer < 0.5 then
+		return
+	end
+	muteTimer = 0
+	if Config.MuteWeaponSounds and not muteWasOn then
+		muteWasOn = true
+		scanSounds()
+	elseif not Config.MuteWeaponSounds and muteWasOn then
+		muteWasOn = false
+		unmuteAll()
+	end
+end))
+
+------------------------------------------------------------------------------------------------
+-- Instant reload: the weapon dump shows `reloadTime = 2.3` and, in `rr`, `cast = 2.3` next to
+-- `minCast = 2`. While the option is on, those two values are set to InstantReloadTime in the game's
+-- Config, RRData and GunFeel modules (restored when it is turned off), and any playing animation whose
+-- name contains "reload" is sped up 20 times, so it ends almost at once.
+-- Unknown: whether the game reads these values only when a weapon is equipped (re-equip it), and
+-- whether the server enforces its own reload time (minCast looks like such a limit): if it does, the
+-- magazine will only be refilled after that time anyway.
+------------------------------------------------------------------------------------------------
+
+local reloadSaved = {} -- { { t = table, k = key, v = original value } }
+local reloadApplied = false
+local reloadAnimSpeed = 20 -- how much faster the reload animation plays (follows the reload time used)
+
+local function applyInstantReload()
+	local root = game:GetService("ReplicatedStorage"):FindFirstChild("RobRushWeapons")
+	if not root then
+		return
+	end
+	local changed, failed = 0, 0
+	-- Safe mode: the shortest reload the game itself allows (minCast, 2 s in your rc556_m2 dump). Going
+	-- under it made the gun look reloaded while the server had not refilled it yet (empty clicks, refunds).
+	local function target(t)
+		local floor = Config.InstantReloadSafe and tonumber(rawget(t, "minCast")) or nil
+		return math.max(Config.InstantReloadTime, floor or 0)
+	end
+	local function set(t, k, wanted)
+		local old = rawget(t, k)
+		if type(old) ~= "number" or old <= wanted then
+			return
+		end
+		reloadAnimSpeed = math.clamp(old / math.max(wanted, 0.05), 1, 20)
+		if pcall(function()
+			t[k] = wanted
+		end) then
+			table.insert(reloadSaved, { t = t, k = k, v = old })
+			changed += 1
+		else
+			failed += 1
+		end
+	end
+	-- reloadTime (top-level weapon entries) has no minCast next to it: use the smallest minCast seen anywhere.
+	local safeFloor = 0
+	do
+		local seenFloor, lowest = {}, nil
+		for _, name in ipairs({ "Config", "RRData", "GunFeel" }) do
+			local module = root:FindFirstChild(name, true)
+			if module and module:IsA("ModuleScript") then
+				local ok, data = pcall(require, module)
+				if ok and type(data) == "table" then
+					local function scan(t, depth)
+						if seenFloor[t] or depth > 6 then
+							return
+						end
+						seenFloor[t] = true
+						local value = tonumber(rawget(t, "minCast"))
+						if value and (not lowest or value < lowest) then
+							lowest = value
+						end
+						for _, v in pairs(t) do
+							if type(v) == "table" then
+								scan(v, depth + 1)
+							end
+						end
+					end
+					pcall(scan, data, 0)
+				end
+			end
+		end
+		safeFloor = lowest or 0
+	end
+	local seen = {} -- shared by the three modules: a table reachable from two of them is changed once
+	for _, name in ipairs({ "Config", "RRData", "GunFeel" }) do
+		local module = root:FindFirstChild(name, true)
+		if module and module:IsA("ModuleScript") then
+			local ok, data = pcall(require, module)
+			if ok and type(data) == "table" then
+				local function walk(t, depth)
+					if seen[t] or depth > 6 then
+						return
+					end
+					seen[t] = true
+					for k, v in pairs(t) do
+						if k == "reloadTime" then
+							set(t, k, Config.InstantReloadSafe and math.max(Config.InstantReloadTime, safeFloor) or Config.InstantReloadTime)
+						elseif k == "cast" and rawget(t, "minCast") ~= nil then
+							set(t, k, target(t))
+						elseif type(v) == "table" then
+							walk(v, depth + 1)
+						end
+					end
+				end
+				pcall(walk, data, 0)
+			end
+		end
+	end
+	quietLog(("[ESP] instant reload: %d values set to %s, %d refused"):format(changed, tostring(Config.InstantReloadTime), failed))
+end
+
+local function restoreReload()
+	for i = #reloadSaved, 1, -1 do -- last change first, so a value changed twice ends at the original
+		local entry = reloadSaved[i]
+		pcall(function()
+			entry.t[entry.k] = entry.v
+		end)
+	end
+	table.clear(reloadSaved)
+	reloadApplied = false
+	reloadAnimSpeed = 20
+end
+
+table.insert(globalConnections, RunService.Heartbeat:Connect(function()
+	if Config.InstantReload then
+		if not reloadApplied then
+			reloadApplied = true -- one attempt per activation
+			applyInstantReload()
+		end
+		local character = localPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+		if animator then
+			for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+				local name = string.lower(track.Animation and track.Animation.Name or track.Name)
+				if string.find(name, "reload", 1, true) and track.Speed < reloadAnimSpeed then
+					track:AdjustSpeed(reloadAnimSpeed)
+				end
+			end
+		end
+	elseif reloadApplied then
+		restoreReload()
+	end
+end))
+
+------------------------------------------------------------------------------------------------
+-- Rapid fire: the weapon dump shows the real shot interval is `rr.cd = 0.09` (the top-level `rpm`
+-- = 666 is just 60 / 0.09). While the option is on, every `cd` that sits next to a `mag` (a weapon's
+-- rr table) is divided by RapidFireMultiplier, and `rpm` is multiplied by it, in the game's Config,
+-- RRData and GunFeel modules. Values are restored when the option is turned off or the script is
+-- unloaded. You still click yourself (or Auto shoot holds the button).
+-- Unknown: whether the game reads them only when a weapon is equipped (re-equip it), and whether the
+-- server enforces its own interval: if it does, the extra shots are refused and the damage does not rise.
+------------------------------------------------------------------------------------------------
+
+local rapidSaved = {} -- { { t = table, k = key, v = original value } }
+local rapidAppliedWith = nil -- multiplier the saved values were written with
+
+local function applyRapidFire(multiplier)
+	local root = game:GetService("ReplicatedStorage"):FindFirstChild("RobRushWeapons")
+	if not root then
+		return
+	end
+	local changed, failed = 0, 0
+	local function change(t, k, value)
+		local old = rawget(t, k)
+		if type(old) ~= "number" then
+			return
+		end
+		if pcall(function()
+			t[k] = value(old)
+		end) then
+			table.insert(rapidSaved, { t = t, k = k, v = old })
+			changed += 1
+		else
+			failed += 1
+		end
+	end
+	local seen = {} -- shared by the three modules: a table reachable from two of them is changed once
+	for _, name in ipairs({ "Config", "RRData", "GunFeel" }) do
+		local module = root:FindFirstChild(name, true)
+		if module and module:IsA("ModuleScript") then
+			local ok, data = pcall(require, module)
+			if ok and type(data) == "table" then
+				local function walk(t, depth)
+					if seen[t] or depth > 6 then
+						return
+					end
+					seen[t] = true
+					for k, v in pairs(t) do
+						if k == "cd" and rawget(t, "mag") ~= nil then
+							change(t, k, function(old) return old / multiplier end)
+						elseif k == "rpm" then
+							change(t, k, function(old) return old * multiplier end)
+						elseif type(v) == "table" then
+							walk(v, depth + 1)
+						end
+					end
+				end
+				pcall(walk, data, 0)
+			end
+		end
+	end
+	quietLog(("[ESP] rapid fire x%s: %d values changed, %d refused"):format(tostring(multiplier), changed, failed))
+end
+
+local function restoreRapidFire()
+	for i = #rapidSaved, 1, -1 do -- last change first, so a value changed twice ends at the original
+		local entry = rapidSaved[i]
+		pcall(function()
+			entry.t[entry.k] = entry.v
+		end)
+	end
+	table.clear(rapidSaved)
+	rapidAppliedWith = nil
+end
+
+local rapidTimer = 0
+table.insert(globalConnections, RunService.Heartbeat:Connect(function(dt)
+	rapidTimer += dt
+	if rapidTimer < 0.5 then
+		return
+	end
+	rapidTimer = 0
+	local wanted = Config.RapidFire and math.max(Config.RapidFireMultiplier, 1) or nil
+	if wanted ~= rapidAppliedWith then
+		if rapidAppliedWith then
+			restoreRapidFire()
+		end
+		if wanted then
+			rapidAppliedWith = wanted
+			applyRapidFire(wanted)
+		end
+	end
+end))
+
+------------------------------------------------------------------------------------------------
+-- Rapid fire auto-tune: the server refunds the rounds of shots it refuses (your magazine count goes
+-- back up after a shot). While Rapid fire and RapidFireAuto are on, the RRMag_* attributes are watched:
+-- a drop of 1-2 is a shot, a rise of 1-2 is a refund. Every 24 shots, with no refund the multiplier is
+-- raised by 12 % (up to RapidFireAutoMax); with 2 or more refunds it is lowered by 12 % and that level
+-- becomes a ceiling. Each decision is printed. Typing a value in the box turns auto-tune off.
+-- Unverified guess: that refunds really show up as +1/+2 on RRMag_*, as you described them.
+------------------------------------------------------------------------------------------------
+
+local tune = { shots = 0, refunds = 0, ceiling = nil }
+local lastMag = {}
+
+local function tuneEvaluate()
+	local m = Config.RapidFireMultiplier
+	local note
+	if tune.refunds >= 2 then
+		tune.ceiling = m
+		m = math.max(m * 0.88, 1.02)
+		note = "refunds, slowing down"
+	elseif tune.ceiling and m * 1.12 >= tune.ceiling then
+		note = "at the limit found, keeping it"
+	else
+		m = math.min(m * 1.12, Config.RapidFireAutoMax)
+		note = "no refunds, speeding up"
+	end
+	quietLog(("[ESP] rapid fire auto: %d shots, %d refunds -> %s, now x%.2f"):format(tune.shots, tune.refunds, note, m))
+	Config.RapidFireMultiplier = m
+	tune.shots, tune.refunds = 0, 0
+end
+
+table.insert(globalConnections, localPlayer.AttributeChanged:Connect(function(name)
+	if not string.match(name, "^RRMag_%d+$") then
+		return
+	end
+	local value = localPlayer:GetAttribute(name)
+	if type(value) ~= "number" then
+		return
+	end
+	local previous = lastMag[name]
+	lastMag[name] = value
+	if previous == nil or not (Config.RapidFire and Config.RapidFireAuto) then
+		return
+	end
+	local delta = value - previous
+	if delta < 0 and delta >= -2 then
+		tune.shots += -delta
+	elseif delta > 0 and delta <= 2 then
+		tune.refunds += delta
+	end
+	if tune.shots >= 24 then
+		tuneEvaluate()
+	end
+end))
+
+------------------------------------------------------------------------------------------------
+-- Car look (local only: other players keep seeing the car as it is).
+-- Car colour: while you sit in a car, its body parts are painted with the chosen colour (parts whose
+-- name looks like a wheel, tyre, glass, window or light are skipped; a part with a SurfaceAppearance
+-- may only be tinted). "Off" restores the original colours.
+-- Guess: the car is the Model around your seat; part names are not known for this game.
+------------------------------------------------------------------------------------------------
+
+local CAR_COLORS = {
+	Red = Color3.fromRGB(220, 30, 30), Blue = Color3.fromRGB(40, 90, 230), Green = Color3.fromRGB(40, 180, 70),
+	Yellow = Color3.fromRGB(245, 215, 40), Black = Color3.fromRGB(15, 15, 15), White = Color3.fromRGB(245, 245, 245),
+	Pink = Color3.fromRGB(255, 105, 180), Orange = Color3.fromRGB(255, 140, 30), Purple = Color3.fromRGB(140, 60, 220),
+}
+local CAR_SKIP = { "wheel", "tire", "tyre", "glass", "window", "windshield", "light", "lamp", "mirror" }
+local carPaintSaved = {} -- [part] = original Color3
+
+local function carModel()
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local seat = humanoid and humanoid.SeatPart
+	return seat and silentVehicleOf(seat)
+end
+
+local function carRestorePaint()
+	for part, color in pairs(carPaintSaved) do
+		pcall(function()
+			part.Color = color
+		end)
+	end
+	table.clear(carPaintSaved)
+end
+
+local function carApply()
+	local model = carModel()
+	local color = CAR_COLORS[Config.CarColor]
+	if not color then
+		if next(carPaintSaved) then
+			carRestorePaint()
+		end
+	elseif model then
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") and d.Transparency < 0.5 and d.Material ~= Enum.Material.Glass then
+				local name = string.lower(d.Name)
+				local skip = false
+				for _, word in ipairs(CAR_SKIP) do
+					if string.find(name, word, 1, true) then
+						skip = true
+						break
+					end
+				end
+				if not skip then
+					if carPaintSaved[d] == nil then
+						carPaintSaved[d] = d.Color
+					end
+					if d.Color ~= color then
+						d.Color = color
 					end
 				end
 			end
-			dropdownMenu.Visible = false
-			dropdownMenu.Size = UDim2.new(1, 0, 0, 0)
-		end)
-		
-		-- Toggle menu
-		menuButton.MouseButton1Click:Connect(function()
-			-- Fermer l'ancien menu si un autre est ouvert
-			if currentOpenDropdown and currentOpenDropdown ~= dropdownMenu and currentOpenDropdown.Visible then
-				TweenService:Create(currentOpenDropdown, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-					Size = UDim2.new(1, 0, 0, 0)
-				}):Play()
-				task.wait(0.2)
-				currentOpenDropdown.Visible = false
-			end
-			
-			if dropdownMenu.Visible then
-				-- Fermer avec animation
-				TweenService:Create(dropdownMenu, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-					Size = UDim2.new(1, 0, 0, 0)
-				}):Play()
-				task.wait(0.25)
-				dropdownMenu.Visible = false
-				currentOpenDropdown = nil
-			else
-				-- Ouvrir avec animation - calcul de la hauteur totale
-				local totalHeight = (#menuOptions * 28) + (#menuOptions - 1) * 2 + 8
-				dropdownMenu.Visible = true
-				currentOpenDropdown = dropdownMenu
-				TweenService:Create(dropdownMenu, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-					Size = UDim2.new(1, 0, 0, totalHeight)
-				}):Play()
-			end
-		end)
-		
-		task.spawn(function()
-			while row.Parent do
-				task.wait(0.5)
-				if p.Character and p.Character:FindFirstChild("HumanoidRootPart") and myRoot then
-					local dist = (p.Character.HumanoidRootPart.Position - myRoot.Position).Magnitude
-					distLabel.Text = math.floor(dist) .. "m"
-				else
-					distLabel.Text = "N/A"
-				end
-				local status = getPlayerStatus(p)
-				statusLabel.Text = status
-				
-				local inGameText = currentLang == "en" and "In Game" or "En jeu"
-				local afkText = "AFK"
-				local spectatorText = currentLang == "en" and "Spectator" or "Spectateur"
-				local deadText = currentLang == "en" and "Dead" or "Mort"
-				
-				if status == inGameText then
-					statusLabel.TextColor3 = Color3.fromRGB(50, 255, 100)
-				elseif status == afkText then
-					statusLabel.TextColor3 = Color3.fromRGB(255, 200, 50)
-				elseif status == spectatorText then
-					statusLabel.TextColor3 = Color3.fromRGB(100, 150, 255)
-				elseif status == deadText then
-					statusLabel.TextColor3 = Color3.fromRGB(255, 50, 50)
-				else
-					statusLabel.TextColor3 = Color3.fromRGB(180, 180, 195)
-				end
-			end
-		end)
+		end
 	end
-	playerListContainer.CanvasSize = UDim2.new(0, 0, 0, #allPlayers * (ROW_H + 2))
+
 end
 
--- =========================================================
--- SETTING : BOUTONS
--- =========================================================
-for i, item in ipairs(TABS[3].items) do
-	local row = new("TextButton", {
-		Position = UDim2.fromOffset(0, listTop + (i - 1) * ROW_H),
-		Size = UDim2.new(1, 0, 0, ROW_H),
-		BackgroundColor3 = ROW,
-		BackgroundTransparency = ROW_TRANSPARENCY,
-		BorderSizePixel = 0,
-		AutoButtonColor = false,
-		Text = "",
-		ZIndex = 2,
-		Visible = false,
-		Parent = main,
-	})
-	local label = new("TextLabel", {
-		Position = UDim2.fromOffset(18, 0),
-		Size = UDim2.new(1, -100, 1, 0),
-		BackgroundTransparency = 1,
-		Text = item.name,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 15,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = TEXT,
-		ZIndex = 3,
-		Parent = row,
-	})
-	local arrow = new("TextLabel", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -12, 0.5, 0),
-		Size = UDim2.fromOffset(16, 16),
-		BackgroundTransparency = 1,
-		Text = "<",
-		Font = Enum.Font.GothamBold,
-		TextSize = 14,
-		TextColor3 = TEXT,
-		ZIndex = 3,
-		Parent = row,
-	})
-	settingButtons[i] = row
-end
-
--- Debug: Vérifier combien de boutons Setting ont été créés
-print("Number of setting buttons created:", #settingButtons)
-for i = 1, #settingButtons do
-	print("Setting button " .. i .. ":", settingButtons[i].Name, TABS[3].items[i].name)
-end
-
--- Containers pour le Setting
-bgContainer = new("Frame", {
-	Name = "BGList",
-	Position = UDim2.fromOffset(0, listTop),
-	Size = UDim2.new(1, 0, 0, HEIGHT_ROWS * ROW_H),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 2,
-	Parent = main,
-}, {
-	new("UIListLayout", {
-		Padding = UDim.new(0, 2),
-		SortOrder = Enum.SortOrder.LayoutOrder
-	})
-})
-
-configContainer = new("Frame", {
-	Name = "ConfigList",
-	Position = UDim2.fromOffset(0, listTop),
-	Size = UDim2.new(1, 0, 0, HEIGHT_ROWS * ROW_H),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 2,
-	Parent = main,
-}, {
-	new("UIListLayout", {
-		Padding = UDim.new(0, 2),
-		SortOrder = Enum.SortOrder.LayoutOrder
-	})
-})
-
-local langContainer = new("Frame", {
-	Name = "LangList",
-	Position = UDim2.fromOffset(0, listTop),
-	Size = UDim2.new(1, 0, 0, HEIGHT_ROWS * ROW_H),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 2,
-	Parent = main,
-}, {
-	new("UIListLayout", {
-		Padding = UDim.new(0, 2),
-		SortOrder = Enum.SortOrder.LayoutOrder
-	})
-})
-
-local function updateAllTranslations()
-	-- Update Main tab items
-	for i, r in ipairs(rows) do
-		if r and r.label and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].mainItems then
-			r.label.Text = TRANSLATIONS[currentLang].mainItems[i] or r.label.Text
-		end
-		if r and r.badge and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].ui then
-			r.badge.Text = TRANSLATIONS[currentLang].ui.comingSoon or "À VENIR"
-		end
-	end
-	
-	-- Update Setting tab items
-	for i, btn in ipairs(settingButtons) do
-		if btn then
-			local label = btn:FindFirstChild("TextLabel")
-			if label and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].settingItems then
-				label.Text = TRANSLATIONS[currentLang].settingItems[i] or label.Text
-			end
-		end
-	end
-	
-	-- Update header tabs
-	if headerTabs and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].tabs then
-		for name, tab in pairs(headerTabs) do
-			if tab and tab.btn then
-				if name == "Main" then
-					tab.btn.Text = TRANSLATIONS[currentLang].tabs.main or "Main"
-				elseif name == "Players" then
-					tab.btn.Text = TRANSLATIONS[currentLang].tabs.players or "Players"
-				elseif name == "Setting" then
-					tab.btn.Text = TRANSLATIONS[currentLang].tabs.setting or "Setting"
-				end
-			end
-		end
-	end
-	
-	-- Update catalogue items
-	if catalogueRows and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].catalogueItems then
-		for i, r in ipairs(catalogueRows) do
-			if r and r.label then
-				r.label.Text = TRANSLATIONS[currentLang].catalogueItems[i] or r.label.Text
-			end
-		end
-	end
-	
-	-- Update MM items
-	if mmRows and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].mmItems then
-		for i, r in ipairs(mmRows) do
-			if r and r.label then
-				r.label.Text = TRANSLATIONS[currentLang].mmItems[i] or r.label.Text
-			end
-		end
-	end
-	
-	-- Update GW items
-	if gwRows and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].gwItems then
-		for i, r in ipairs(gwRows) do
-			if r and r.label then
-				r.label.Text = TRANSLATIONS[currentLang].gwItems[i] or r.label.Text
-			end
-		end
-	end
-	
-	-- Update TABS structure
-	if TABS and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].tabs then
-		TABS[1].name = TRANSLATIONS[currentLang].tabs.main or "Main"
-		TABS[2].name = TRANSLATIONS[currentLang].tabs.players or "Players"
-		TABS[3].name = TRANSLATIONS[currentLang].tabs.setting or "Setting"
-	end
-	
-	if TABS and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].mainItems then
-		for i = 1, #TABS[1].items do
-			TABS[1].items[i].name = TRANSLATIONS[currentLang].mainItems[i] or TABS[1].items[i].name
-		end
-	end
-	
-	if TABS and TRANSLATIONS[currentLang] and TRANSLATIONS[currentLang].settingItems then
-		for i = 1, #TABS[3].items do
-			TABS[3].items[i].name = TRANSLATIONS[currentLang].settingItems[i] or TABS[3].items[i].name
-		end
-	end
-	
-	-- Refresh lists
-	pcall(refreshBGList)
-	pcall(refreshConfigList)
-	pcall(refreshLangList)
-	
-	-- Update tag placeholder
-	if tagInput then
-		tagInput.PlaceholderText = currentLang == "en" and "Your tag..." or "Votre tag..."
-	end
-	
-	-- Update profile status text
-	if profileStatus then
-		profileStatus.Text = currentLang == "en" and "Connected" or "Connecté"
-	end
-end
-
-local function refreshBGList()
-	for _, child in ipairs(bgContainer:GetChildren()) do
-		if child:IsA("TextButton") then child:Destroy() end
-	end
-	for i, item in ipairs(BG_ITEMS) do
-		local displayName = item.name
-		if currentLang == "en" and TRANSLATIONS.en.bgItems[i] then
-			displayName = TRANSLATIONS.en.bgItems[i]
-		end
-		
-		local row = new("TextButton", {
-			Size = UDim2.new(1, 0, 0, ROW_H),
-			BackgroundColor3 = ROW,
-			BackgroundTransparency = ROW_TRANSPARENCY,
-			BorderSizePixel = 0,
-			AutoButtonColor = false,
-			Text = "",
-			LayoutOrder = i,
-			ZIndex = 2,
-			Parent = bgContainer,
-		})
-		local label = new("TextLabel", {
-			Position = UDim2.fromOffset(18, 0),
-			Size = UDim2.new(1, -100, 1, 0),
-			BackgroundTransparency = 1,
-			Text = displayName,
-			Font = Enum.Font.GothamMedium,
-			TextSize = 15,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		local arrow = new("TextLabel", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -12, 0.5, 0),
-			Size = UDim2.fromOffset(16, 16),
-			BackgroundTransparency = 1,
-			Text = "<",
-			Font = Enum.Font.GothamBold,
-			TextSize = 14,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		row.MouseButton1Click:Connect(function()
-			config.background = item.name
-			ApplyBannerImageDirect(item.name)
-			local bgText = currentLang == "en" and "Background: " or "Fond : "
-			toast(bgText .. displayName)
-		end)
-	end
-end
-
-local function refreshConfigList()
-	for _, child in ipairs(configContainer:GetChildren()) do
-		if child:IsA("TextButton") then child:Destroy() end
-	end
-	for i, item in ipairs(CONFIG_ITEMS) do
-		local displayName = currentLang == "en" and TRANSLATIONS.en.configItems[i] or TRANSLATIONS.fr.configItems[i]
-		
-		local row = new("TextButton", {
-			Size = UDim2.new(1, 0, 0, ROW_H),
-			BackgroundColor3 = ROW,
-			BackgroundTransparency = ROW_TRANSPARENCY,
-			BorderSizePixel = 0,
-			AutoButtonColor = false,
-			Text = "",
-			LayoutOrder = i,
-			ZIndex = 2,
-			Parent = configContainer,
-		})
-		local label = new("TextLabel", {
-			Position = UDim2.fromOffset(18, 0),
-			Size = UDim2.new(1, -100, 1, 0),
-			BackgroundTransparency = 1,
-			Text = displayName,
-			Font = Enum.Font.GothamMedium,
-			TextSize = 15,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		local arrow = new("TextLabel", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -12, 0.5, 0),
-			Size = UDim2.fromOffset(16, 16),
-			BackgroundTransparency = 1,
-			Text = "<",
-			Font = Enum.Font.GothamBold,
-			TextSize = 14,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		row.MouseButton1Click:Connect(function()
-			if item.name == "Save Config" then
-				config.minimap = radarEnabled
-				config.stats = statsEnabled
-				config.language = currentLang
-				config.music = music.IsPlaying
-				config.volume = music.Volume
-				local savedText = currentLang == "en" and "Config saved!" or "Config sauvegardée !"
-				local errorText = currentLang == "en" and "Save error" or "Erreur de sauvegarde"
-				if saveConfig() then
-					toast(savedText)
-				else
-					toast(errorText)
-				end
-			end
-		end)
-	end
-end
-
-local function refreshLangList()
-	for _, child in ipairs(langContainer:GetChildren()) do
-		if child:IsA("TextButton") then child:Destroy() end
-	end
-	for i, item in ipairs(LANG_ITEMS) do
-		local row = new("TextButton", {
-			Size = UDim2.new(1, 0, 0, ROW_H),
-			BackgroundColor3 = ROW,
-			BackgroundTransparency = ROW_TRANSPARENCY,
-			BorderSizePixel = 0,
-			AutoButtonColor = false,
-			Text = "",
-			LayoutOrder = i,
-			ZIndex = 2,
-			Parent = langContainer,
-		})
-		
-		-- Checkmark pour la langue active
-		local checkmark = new("TextLabel", {
-			Position = UDim2.fromOffset(18, 0),
-			Size = UDim2.fromOffset(20, ROW_H),
-			BackgroundTransparency = 1,
-			Text = (currentLang == item.code) and "✓" or "",
-			Font = Enum.Font.GothamBold,
-			TextSize = 16,
-			TextColor3 = Color3.fromRGB(50, 255, 100),
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = 3,
-			Parent = row,
-		})
-		
-		local label = new("TextLabel", {
-			Position = UDim2.fromOffset(45, 0),
-			Size = UDim2.new(1, -120, 1, 0),
-			BackgroundTransparency = 1,
-			Text = item.name,
-			Font = Enum.Font.GothamMedium,
-			TextSize = 15,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		local arrow = new("TextLabel", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -12, 0.5, 0),
-			Size = UDim2.fromOffset(16, 16),
-			BackgroundTransparency = 1,
-			Text = "<",
-			Font = Enum.Font.GothamBold,
-			TextSize = 14,
-			TextColor3 = TEXT,
-			ZIndex = 3,
-			Parent = row,
-		})
-		row.MouseButton1Click:Connect(function()
-			currentLang = item.code
-			config.language = item.code
-			toast(item.name .. " " .. (item.code == "fr" and "sélectionné" or "selected"))
-			updateAllTranslations()
-		end)
-	end
-end
-
-refreshBGList()
-refreshConfigList()
-refreshLangList()
-
--- =========================================================
--- PROFILE : BOUTONS
--- =========================================================
-for i, item in ipairs(TABS[4].items) do
-	local row = new("TextButton", {
-		Position = UDim2.fromOffset(0, listTop + (i - 1) * ROW_H),
-		Size = UDim2.new(1, 0, 0, ROW_H),
-		BackgroundColor3 = ROW,
-		BackgroundTransparency = ROW_TRANSPARENCY,
-		BorderSizePixel = 0,
-		AutoButtonColor = false,
-		Text = "",
-		ZIndex = 2,
-		Visible = false,
-		Parent = main,
-	})
-	local label = new("TextLabel", {
-		Position = UDim2.fromOffset(18, 0),
-		Size = UDim2.new(1, -100, 1, 0),
-		BackgroundTransparency = 1,
-		Text = item.name,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 15,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = TEXT,
-		ZIndex = 3,
-		Parent = row,
-	})
-	local arrow = new("TextLabel", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -12, 0.5, 0),
-		Size = UDim2.fromOffset(16, 16),
-		BackgroundTransparency = 1,
-		Text = "<",
-		Font = Enum.Font.GothamBold,
-		TextSize = 14,
-		TextColor3 = TEXT,
-		ZIndex = 3,
-		Parent = row,
-	})
-	profileButtons[i] = row
-end
-
--- =========================================================
--- PROFILE : AFFICHAGE DU PROFIL
--- =========================================================
-local profileContainer = new("Frame", {
-	Name = "ProfileContainer",
-	Position = UDim2.fromOffset(0, listTop),
-	Size = UDim2.new(1, 0, 0, HEIGHT_ROWS * ROW_H),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 2,
-	Parent = main,
-})
-
--- Photo de profil (avatar) - Plus petite
-local profileAvatar = new("ImageLabel", {
-	Name = "Avatar",
-	Position = UDim2.fromOffset(20, 20),
-	Size = UDim2.fromOffset(50, 50),
-	BackgroundColor3 = Color3.fromRGB(30, 30, 30),
-	BorderSizePixel = 0,
-	Image = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. player.UserId .. "&width=150&height=150&format=png",
-	ZIndex = 3,
-	Parent = profileContainer,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0, 10) }),
-	new("UIStroke", { Color = PURPLE, Thickness = 2, Transparency = 0.5 })
-})
-
--- Container pour les infos (à droite de l'avatar)
-local profileInfoContainer = new("Frame", {
-	Name = "InfoContainer",
-	Position = UDim2.fromOffset(85, 20),
-	Size = UDim2.new(1, -105, 0, 50),
-	BackgroundTransparency = 1,
-	ZIndex = 3,
-	Parent = profileContainer,
-})
-
--- Pseudo en blanc
-local profileName = new("TextLabel", {
-	Name = "DisplayName",
-	Position = UDim2.fromOffset(0, 0),
-	Size = UDim2.new(1, -80, 0, 22),
-	BackgroundTransparency = 1,
-	Text = player.DisplayName,
-	Font = Enum.Font.GothamBold,
-	TextSize = 16,
-	TextColor3 = TEXT,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	TextYAlignment = Enum.TextYAlignment.Top,
-	ZIndex = 4,
-	Parent = profileInfoContainer,
-})
-
--- "Connecté" en vert à droite
-local profileStatus = new("TextLabel", {
-	Name = "Status",
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, 0, 0, 0),
-	Size = UDim2.fromOffset(80, 22),
-	BackgroundTransparency = 1,
-	Text = "Connecté",
-	Font = Enum.Font.GothamBold,
-	TextSize = 12,
-	TextColor3 = Color3.fromRGB(50, 255, 100),
-	TextXAlignment = Enum.TextXAlignment.Right,
-	TextYAlignment = Enum.TextYAlignment.Top,
-	ZIndex = 4,
-	Parent = profileInfoContainer,
-})
-
--- Temps en ligne
-local profileOnlineTime = new("TextLabel", {
-	Name = "OnlineTime",
-	Position = UDim2.fromOffset(0, 28),
-	Size = UDim2.new(1, 0, 0, 18),
-	BackgroundTransparency = 1,
-	Text = "En ligne depuis: 0s",
-	Font = Enum.Font.GothamMedium,
-	TextSize = 12,
-	TextColor3 = Color3.fromRGB(150, 150, 160),
-	TextXAlignment = Enum.TextXAlignment.Left,
-	TextYAlignment = Enum.TextYAlignment.Top,
-	ZIndex = 4,
-	Parent = profileInfoContainer,
-})
-
--- Ligne de séparation
-local profileSeparator = new("Frame", {
-	Name = "Separator",
-	Position = UDim2.fromOffset(20, 85),
-	Size = UDim2.new(1, -40, 0, 1),
-	BackgroundColor3 = Color3.fromRGB(60, 60, 70),
-	BackgroundTransparency = 0.5,
-	BorderSizePixel = 0,
-	ZIndex = 3,
-	Parent = profileContainer,
-})
-
--- =========================================================
--- TAG PERSONNALISABLE
--- =========================================================
-
--- Première ligne : Tag, Icône, Couleur (tout sur une ligne)
-local tagLabel = new("TextLabel", {
-	Name = "TagLabel",
-	Position = UDim2.fromOffset(20, 100),
-	Size = UDim2.fromOffset(35, 30),
-	BackgroundTransparency = 1,
-	Text = "Tag:",
-	Font = Enum.Font.GothamBold,
-	TextSize = 12,
-	TextColor3 = TEXT,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	TextYAlignment = Enum.TextYAlignment.Center,
-	ZIndex = 3,
-	Parent = profileContainer,
-})
-
--- Zone de texte pour le tag (plus petite)
-local tagInput = new("TextBox", {
-	Name = "TagInput",
-	Position = UDim2.fromOffset(60, 100),
-	Size = UDim2.fromOffset(100, 30),
-	BackgroundColor3 = Color3.fromRGB(20, 20, 25),
-	BackgroundTransparency = 0.3,
-	BorderSizePixel = 0,
-	Text = "",
-	PlaceholderText = currentLang == "en" and "Your tag..." or "Votre tag...",
-	Font = Enum.Font.Gotham,
-	TextSize = 12,
-	TextColor3 = TEXT,
-	PlaceholderColor3 = Color3.fromRGB(100, 100, 110),
-	TextXAlignment = Enum.TextXAlignment.Left,
-	ClearTextOnFocus = false,
-	ZIndex = 3,
-	Parent = profileContainer,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0, 6) }),
-	new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) })
-})
-
--- Bouton Icône
-local iconButton = new("TextButton", {
-	Name = "IconButton",
-	Position = UDim2.fromOffset(170, 100),
-	Size = UDim2.fromOffset(30, 30),
-	BackgroundColor3 = Color3.fromRGB(20, 20, 25),
-	BackgroundTransparency = 0.3,
-	BorderSizePixel = 0,
-	Text = "😀",
-	Font = Enum.Font.Gotham,
-	TextSize = 18,
-	TextColor3 = TEXT,
-	ZIndex = 3,
-	Parent = profileContainer,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0, 6) })
-})
-
--- Label "Couleur:" (après icône)
-local colorLabel = new("TextLabel", {
-	Name = "ColorLabel",
-	Position = UDim2.fromOffset(210, 100),
-	Size = UDim2.fromOffset(20, 30),
-	BackgroundTransparency = 1,
-	Text = "C:",
-	Font = Enum.Font.GothamBold,
-	TextSize = 11,
-	TextColor3 = TEXT,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	TextYAlignment = Enum.TextYAlignment.Center,
-	ZIndex = 3,
-	Parent = profileContainer,
-})
-
--- Container pour la palette de couleurs (mini)
-local colorPalette = new("Frame", {
-	Name = "ColorPalette",
-	Position = UDim2.fromOffset(235, 103),
-	Size = UDim2.fromOffset(120, 24),
-	BackgroundTransparency = 1,
-	ZIndex = 3,
-	Parent = profileContainer,
-}, {
-	new("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
-		HorizontalAlignment = Enum.HorizontalAlignment.Left,
-		VerticalAlignment = Enum.VerticalAlignment.Center,
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Padding = UDim.new(0, 4),
-	})
-})
-
--- Deuxième ligne : Police
-local fontLabel = new("TextLabel", {
-	Name = "FontLabel",
-	Position = UDim2.fromOffset(20, 145),
-	Size = UDim2.fromOffset(50, 30),
-	BackgroundTransparency = 1,
-	Text = "Police:",
-	Font = Enum.Font.GothamBold,
-	TextSize = 12,
-	TextColor3 = TEXT,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	TextYAlignment = Enum.TextYAlignment.Center,
-	ZIndex = 3,
-	Parent = profileContainer,
-})
-
--- Container pour les polices
-local fontPalette = new("Frame", {
-	Name = "FontPalette",
-	Position = UDim2.fromOffset(75, 147),
-	Size = UDim2.new(1, -95, 0, 26),
-	BackgroundTransparency = 1,
-	ZIndex = 3,
-	Parent = profileContainer,
-}, {
-	new("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
-		HorizontalAlignment = Enum.HorizontalAlignment.Left,
-		VerticalAlignment = Enum.VerticalAlignment.Center,
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Padding = UDim.new(0, 4),
-	})
-})
-
--- =========================================================
--- GALERIE D'ICÔNES
--- =========================================================
-local iconPicker = new("Frame", {
-	Name = "IconPicker",
-	Position = UDim2.fromOffset(20, 190),
-	Size = UDim2.new(1, -40, 0, 80),
-	BackgroundColor3 = Color3.fromRGB(15, 15, 20),
-	BackgroundTransparency = 0.3,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 10,
-	Parent = profileContainer,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0, 8) }),
-	new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) })
-})
-
-local iconGrid = new("Frame", {
-	Name = "IconGrid",
-	Size = UDim2.new(1, 0, 1, 0),
-	BackgroundTransparency = 1,
-	ZIndex = 11,
-	Parent = iconPicker,
-}, {
-	new("UIGridLayout", {
-		CellSize = UDim2.fromOffset(30, 30),
-		CellPadding = UDim2.fromOffset(4, 4),
-		FillDirection = Enum.FillDirection.Horizontal,
-		HorizontalAlignment = Enum.HorizontalAlignment.Left,
-		VerticalAlignment = Enum.VerticalAlignment.Top,
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	})
-})
-
--- Liste d'icônes disponibles
-local availableIcons = {
-	"😀", "😎", "🔥", "⭐", "👑", "💎", "⚡", "🎮",
-	"🎯", "🏆", "💀", "👻", "🐉", "🦁", "🐺", "🦅",
-	"❤️", "💜", "💙", "💚", "💛", "🧡", "✨", "💫"
-}
-
-local selectedIcon = ""
-
--- Créer les boutons d'icônes
-for i, icon in ipairs(availableIcons) do
-	local iconBtn = new("TextButton", {
-		Name = "Icon" .. i,
-		Size = UDim2.fromOffset(30, 30),
-		BackgroundColor3 = Color3.fromRGB(30, 30, 35),
-		BackgroundTransparency = 0.2,
-		BorderSizePixel = 0,
-		Text = icon,
-		Font = Enum.Font.Gotham,
-		TextSize = 18,
-		TextColor3 = TEXT,
-		LayoutOrder = i,
-		ZIndex = 12,
-		Parent = iconGrid,
-	}, {
-		new("UICorner", { CornerRadius = UDim.new(0, 6) })
-	})
-	
-	iconBtn.MouseButton1Click:Connect(function()
-		selectedIcon = icon
-		iconButton.Text = icon
-		iconPicker.Visible = false
-		updateTag()
-	end)
-end
-
--- Toggle icon picker
-iconButton.MouseButton1Click:Connect(function()
-	iconPicker.Visible = not iconPicker.Visible
-end)
-
--- Couleurs disponibles pour le tag
-local tagColors = {
-	Color3.fromRGB(255, 255, 255),   -- Blanc
-	Color3.fromRGB(255, 100, 100),   -- Rouge
-	Color3.fromRGB(100, 200, 255),   -- Bleu
-	Color3.fromRGB(100, 255, 100),   -- Vert
-	Color3.fromRGB(255, 255, 100),   -- Jaune
-	Color3.fromRGB(255, 150, 255),   -- Rose
-	Color3.fromRGB(180, 180, 195),   -- Violet (PURPLE)
-	Color3.fromRGB(255, 180, 100),   -- Orange
-	"rainbow"                         -- Multicolore (arc-en-ciel)
-}
-
-local selectedTagColor = tagColors[1]
-local isRainbow = false
-local tagBillboard = nil
-local colorButtons = {}
-local rainbowConnection = nil
-
--- Créer les boutons de couleur (plus petits)
-for i, color in ipairs(tagColors) do
-	local isRainbowBtn = (color == "rainbow")
-	
-	local colorBtn = new("TextButton", {
-		Name = "Color" .. i,
-		Size = UDim2.fromOffset(18, 18),
-		BackgroundColor3 = isRainbowBtn and Color3.fromRGB(255, 100, 100) or color,
-		BorderSizePixel = 0,
-		Text = "",
-		LayoutOrder = i,
-		ZIndex = 4,
-		Parent = colorPalette,
-	}, {
-		new("UICorner", { CornerRadius = UDim.new(1, 0) }),
-		new("UIStroke", { 
-			Color = Color3.fromRGB(255, 255, 255), 
-			Thickness = i == 1 and 2 or 0,
-			Transparency = i == 1 and 0 or 1
-		})
-	})
-	
-	colorButtons[i] = colorBtn
-	
-	-- Animation arc-en-ciel pour le bouton multicolore
-	if isRainbowBtn then
-		task.spawn(function()
-			local hue = 0
-			while colorBtn.Parent do
-				hue = (hue + 1) % 360
-				colorBtn.BackgroundColor3 = Color3.fromHSV(hue / 360, 1, 1)
-				task.wait(0.05)
-			end
-		end)
-	end
-	
-	-- Sélection de couleur
-	colorBtn.MouseButton1Click:Connect(function()
-		if isRainbowBtn then
-			isRainbow = true
-			selectedTagColor = Color3.fromRGB(255, 100, 100)
-		else
-			isRainbow = false
-			selectedTagColor = color
-			
-			-- Arrêter l'animation arc-en-ciel si elle existe
-			if rainbowConnection then
-				rainbowConnection:Disconnect()
-				rainbowConnection = nil
-			end
-		end
-		
-		-- Mettre à jour les bordures
-		for j, btn in ipairs(colorButtons) do
-			if j == i then
-				btn.UIStroke.Thickness = 2
-				btn.UIStroke.Transparency = 0
-			else
-				btn.UIStroke.Thickness = 0
-				btn.UIStroke.Transparency = 1
-			end
-		end
-		
-		-- Mettre à jour le tag si il existe
-		updateTag()
-	end)
-end
-
--- =========================================================
--- POLICES DISPONIBLES
--- =========================================================
-local availableFonts = {
-	{ name = "Gotham", font = Enum.Font.GothamBold },
-	{ name = "Cartoon", font = Enum.Font.Cartoon },
-	{ name = "Arcade", font = Enum.Font.Arcade },
-	{ name = "Fantasy", font = Enum.Font.Fantasy },
-	{ name = "SciFi", font = Enum.Font.SciFi },
-}
-
-local selectedFont = Enum.Font.GothamBold
-local fontButtons = {}
-
--- Créer les boutons de police
-for i, fontData in ipairs(availableFonts) do
-	local fontBtn = new("TextButton", {
-		Name = "Font" .. i,
-		Size = UDim2.fromOffset(60, 26),
-		BackgroundColor3 = Color3.fromRGB(20, 20, 25),
-		BackgroundTransparency = i == 1 and 0.2 or 0.5,
-		BorderSizePixel = 0,
-		Text = fontData.name,
-		Font = fontData.font,
-		TextSize = 11,
-		TextColor3 = TEXT,
-		LayoutOrder = i,
-		ZIndex = 4,
-		Parent = fontPalette,
-	}, {
-		new("UICorner", { CornerRadius = UDim.new(0, 6) }),
-		new("UIStroke", { 
-			Color = PURPLE, 
-			Thickness = i == 1 and 2 or 0,
-			Transparency = i == 1 and 0.5 or 1
-		})
-	})
-	
-	fontButtons[i] = fontBtn
-	
-	-- Sélection de police
-	fontBtn.MouseButton1Click:Connect(function()
-		selectedFont = fontData.font
-		
-		-- Mettre à jour les bordures
-		for j, btn in ipairs(fontButtons) do
-			if j == i then
-				btn.BackgroundTransparency = 0.2
-				btn.UIStroke.Thickness = 2
-				btn.UIStroke.Transparency = 0.5
-			else
-				btn.BackgroundTransparency = 0.5
-				btn.UIStroke.Thickness = 0
-				btn.UIStroke.Transparency = 1
-			end
-		end
-		
-		-- Mettre à jour le tag
-		updateTag()
-	end)
-end
-
--- Fonction pour créer/mettre à jour le tag au-dessus du personnage
-local function updateTag()
-	local character = player.Character
-	if not character then return end
-	
-	local head = character:FindFirstChild("Head")
-	if not head then return end
-	
-	local tagText = tagInput.Text
-	local iconText = selectedIcon or ""
-	
-	-- Si le texte est vide, supprimer le tag
-	if tagText == "" or tagText == nil then
-		if tagBillboard then
-			tagBillboard:Destroy()
-			tagBillboard = nil
-		end
-		
-		-- Arrêter l'animation arc-en-ciel
-		if rainbowConnection then
-			rainbowConnection:Disconnect()
-			rainbowConnection = nil
-		end
+local carFxTimer = 0
+table.insert(globalConnections, RunService.Heartbeat:Connect(function(dt)
+	carFxTimer += dt
+	if carFxTimer < 0.5 then
 		return
 	end
-	
-	-- Ajouter l'icône au texte si elle existe
-	local fullText = tagText
-	if iconText ~= "" then
-		fullText = iconText .. " " .. tagText
+	carFxTimer = 0
+	pcall(carApply)
+end))
+
+------------------------------------------------------------------------------------------------
+-- Tracer colour (local only: other players see nothing of this).
+-- Beams, Trails and parts named like a tracer/bullet that appear within 15 studs of you (the bullets
+-- you fire) get the chosen colour ("Rainbow" = the colour at the moment of the shot).
+-- Guess: the tracers really are Beam/Trail/part objects; the game's real names are not known.
+------------------------------------------------------------------------------------------------
+
+local function lookColor(name)
+	if name == "Rainbow" then
+		return Color3.fromHSV((os.clock() * 0.5) % 1, 1, 1)
 	end
-	
-	-- Créer ou mettre à jour le BillboardGui
-	if not tagBillboard or not tagBillboard.Parent then
-		tagBillboard = Instance.new("BillboardGui")
-		tagBillboard.Name = "CustomTag"
-		tagBillboard.Adornee = head
-		tagBillboard.Size = UDim2.new(0, 200, 0, 50)
-		tagBillboard.StudsOffset = Vector3.new(0, 2.5, 0)
-		tagBillboard.AlwaysOnTop = true
-		tagBillboard.Parent = head
-		
-		local textLabel = Instance.new("TextLabel")
-		textLabel.Size = UDim2.new(1, 0, 1, 0)
-		textLabel.BackgroundTransparency = 1
-		textLabel.Font = selectedFont
-		textLabel.TextSize = 20
-		textLabel.TextColor3 = selectedTagColor
-		textLabel.TextStrokeTransparency = 0.5
-		textLabel.TextStrokeColor3 = Color3.new(0, 0, 0)
-		textLabel.Text = fullText
-		textLabel.Parent = tagBillboard
-	else
-		tagBillboard.TextLabel.Text = fullText
-		tagBillboard.TextLabel.Font = selectedFont
-		tagBillboard.TextLabel.TextColor3 = selectedTagColor
+	return CAR_COLORS[name] -- nil for "Off"
+end
+
+local function nearMe(position)
+	local character = localPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	return root ~= nil and (position - root.Position).Magnitude < 15
+end
+
+local function paintTracer(d)
+	local color = lookColor(Config.TracerColor)
+	if not color then
+		return
 	end
-	
-	-- Gérer l'animation arc-en-ciel
-	if isRainbow then
-		-- Arrêter l'ancienne connection si elle existe
-		if rainbowConnection then
-			rainbowConnection:Disconnect()
+	if d:IsA("Beam") then
+		local attachment = d.Attachment0
+		if attachment and nearMe(attachment.WorldPosition) then
+			d.Color = ColorSequence.new(color)
 		end
-		
-		-- Créer une nouvelle animation arc-en-ciel
-		rainbowConnection = RunService.RenderStepped:Connect(function()
-			if tagBillboard and tagBillboard.Parent and tagBillboard:FindFirstChild("TextLabel") then
-				local hue = (tick() * 100) % 360
-				tagBillboard.TextLabel.TextColor3 = Color3.fromHSV(hue / 360, 1, 1)
-			else
-				if rainbowConnection then
-					rainbowConnection:Disconnect()
-					rainbowConnection = nil
-				end
-			end
+	elseif d:IsA("Trail") then
+		local part = d.Parent
+		if part and part:IsA("BasePart") and nearMe(part.Position) then
+			d.Color = ColorSequence.new(color)
+		end
+	elseif d:IsA("BasePart") then
+		local name = string.lower(d.Name)
+		if (string.find(name, "tracer", 1, true) or string.find(name, "bullet", 1, true)) and nearMe(d.Position) then
+			d.Color = color
+		end
+	end
+end
+
+table.insert(globalConnections, workspace.DescendantAdded:Connect(function(d)
+	if Config.TracerColor ~= "Off" and (d:IsA("Beam") or d:IsA("Trail") or d:IsA("BasePart")) then
+		task.defer(function()
+			pcall(paintTracer, d)
 		end)
-	else
-		-- Arrêter l'animation arc-en-ciel si elle existe
-		if rainbowConnection then
-			rainbowConnection:Disconnect()
-			rainbowConnection = nil
-		end
 	end
-end
+end))
 
--- Mettre à jour le tag quand le texte change
-tagInput.FocusLost:Connect(function()
-	updateTag()
-end)
+------------------------------------------------------------------------------------------------
+-- Custom gun sound (local only): a sound of your choice plays on every shot. The hook above plays it
+-- the moment the weapon sends its "shoot" message, so it follows the shot with no delay. Turn
+-- "Mute gun sounds" on too, so the original shot sound does not play over it.
+-- The audio ids come from public lists found on the web and were not tested here: since 2022 Roblox keeps
+-- many older audios private, so a preset may stay silent. If the console prints "did not load", that
+-- sound cannot be used in this game: pick another one.
+------------------------------------------------------------------------------------------------
 
--- Mettre à jour le tag quand le personnage spawn
-player.CharacterAdded:Connect(function(character)
-	task.wait(0.5)
-	updateTag()
-end)
-
--- Variables pour le temps en ligne
-local sessionStartTime = tick()
-local onlineTimeThread = nil
-
--- Fonction pour formater le temps
-local function formatTime(seconds)
-	local hours = math.floor(seconds / 3600)
-	local minutes = math.floor((seconds % 3600) / 60)
-	local secs = math.floor(seconds % 60)
-	
-	if hours > 0 then
-		return string.format("%dh %02dm %02ds", hours, minutes, secs)
-	elseif minutes > 0 then
-		return string.format("%dm %02ds", minutes, secs)
-	else
-		return string.format("%ds", secs)
-	end
-end
-
--- Fonction pour démarrer le compteur de temps
-local function startOnlineTimer()
-	if onlineTimeThread then return end
-	
-	onlineTimeThread = task.spawn(function()
-		while profileContainer.Visible do
-			local timeOnline = tick() - sessionStartTime
-			local timeText = formatTime(timeOnline)
-			
-			if currentLang == "en" then
-				profileOnlineTime.Text = "Online for: " .. timeText
-				profileStatus.Text = "Connected"
-			else
-				profileOnlineTime.Text = "En ligne depuis: " .. timeText
-				profileStatus.Text = "Connecté"
-			end
-			
-			task.wait(1)
-		end
-	end)
-end
-
--- Fonction pour arrêter le compteur
-local function stopOnlineTimer()
-	if onlineTimeThread then
-		pcall(function() task.cancel(onlineTimeThread) end)
-		onlineTimeThread = nil
-	end
-end
-
--- ===== Footer =====
-local footerTop = listTop + HEIGHT_ROWS * ROW_H
-local footer = new("Frame", {
-	Position = UDim2.fromOffset(0, footerTop),
-	Size = UDim2.new(1, 0, 0, FOOTER_H),
-	BackgroundColor3 = FOOTER_COLOR,
-	BackgroundTransparency = BG_TRANSPARENCY,
-	BorderSizePixel = 0,
-	ZIndex = 2,
-	Parent = main,
-}, { new("UICorner", { CornerRadius = UDim.new(0, CORNER) }) })
-new("Frame", {
-	Size = UDim2.new(1, 0, 0, 2),
-	BackgroundColor3 = FOOTER_LINE,
-	BorderSizePixel = 0,
-	ZIndex = 3,
-	Parent = footer,
-})
-
-local BLURPLE = Color3.fromRGB(88, 101, 242)
-
--- Bouton d'aide "?" à la place du logo Discord
-local helpButton = new("TextButton", {
-	AnchorPoint = Vector2.new(0, 0.5),
-	Position = UDim2.new(0, 12, 0.5, 1),
-	Size = UDim2.fromOffset(24, 24),
-	BackgroundColor3 = Color3.fromRGB(40, 35, 60),
-	BorderSizePixel = 0,
-	Text = "?",
-	Font = Enum.Font.GothamBold,
-	TextSize = 16,
-	TextColor3 = PURPLE,
-	ZIndex = 4,
-	Parent = footer,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(1, 0) }),
-	new("UIStroke", { Color = PURPLE, Thickness = 2, Transparency = 0.3 })
-})
-
--- Animation au survol
-helpButton.MouseEnter:Connect(function()
-	TweenService:Create(helpButton, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = UDim2.fromOffset(28, 28)
-	}):Play()
-	TweenService:Create(helpButton.UIStroke, TweenInfo.new(0.2), { Transparency = 0 }):Play()
-end)
-
-helpButton.MouseLeave:Connect(function()
-	TweenService:Create(helpButton, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = UDim2.fromOffset(24, 24)
-	}):Play()
-	TweenService:Create(helpButton.UIStroke, TweenInfo.new(0.2), { Transparency = 0.3 }):Play()
-end)
-
--- Clic sur le bouton d'aide
-helpButton.MouseButton1Click:Connect(function()
-	task.spawn(showHelp)
-end)
-
-new("TextLabel", {
-	Position = UDim2.fromOffset(40, 0),
-	Size = UDim2.new(0.7, -28, 1, 0),
-	BackgroundTransparency = 1,
-	Text = FOOTER_TEXT,
-	Font = Enum.Font.Gotham,
-	TextSize = 12,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	TextColor3 = TEXT,
-	ZIndex = 3,
-	Parent = footer,
-})
-local counter = new("TextLabel", {
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -12, 0, 0),
-	Size = UDim2.new(0.3, 0, 1, 0),
-	BackgroundTransparency = 1,
-	Text = "1/" .. itemCount,
-	Font = Enum.Font.Gotham,
-	TextSize = 12,
-	TextXAlignment = Enum.TextXAlignment.Right,
-	TextColor3 = TEXT,
-	ZIndex = 3,
-	Parent = footer,
-})
-
--- ===== Toast =====
-local toastFrame = new("Frame", {
-	AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 1, 16),
-	Size = UDim2.fromOffset(0, 30),
-	AutomaticSize = Enum.AutomaticSize.X,
-	BackgroundColor3 = Color3.new(0, 0, 0),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	ZIndex = 10,
-	Parent = main,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(1, 0) }),
-	new("UIPadding", { PaddingLeft = UDim.new(0, 18), PaddingRight = UDim.new(0, 18) }),
-})
-local toastLabel = new("TextLabel", {
-	Size = UDim2.fromOffset(0, 30),
-	AutomaticSize = Enum.AutomaticSize.X,
-	BackgroundTransparency = 1,
-	Text = "",
-	Font = Enum.Font.GothamMedium,
-	TextSize = 13,
-	TextColor3 = TEXT,
-	TextTransparency = 1,
-	ZIndex = 11,
-	Parent = toastFrame,
-})
-local toastToken = 0
-local function toast(text)
-	toastToken += 1
-	local token = toastToken
-	toastLabel.Text = text
-	local info = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	TweenService:Create(toastFrame, info, { BackgroundTransparency = 0.2, Position = UDim2.new(0.5, 0, 1, 10) }):Play()
-	TweenService:Create(toastLabel, info, { TextTransparency = 0 }):Play()
-	task.delay(1.6, function()
-		if token ~= toastToken then return end
-		local out = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		TweenService:Create(toastFrame, out, { BackgroundTransparency = 1, Position = UDim2.new(0.5, 0, 1, 16) }):Play()
-		TweenService:Create(toastLabel, out, { TextTransparency = 1 }):Play()
-	end)
-end
-
--- =========================================================
--- LOGIQUE DU MENU
--- =========================================================
-local currentView = "main"
-local selected, lastSelected = 0, 1
-
-local function hideAllSubRows()
-	for _, r in ipairs(rows) do r.frame.Visible = false end
-	for _, r in ipairs(catalogueRows) do r.frame.Visible = false end
-	for _, r in ipairs(mmRows) do r.frame.Visible = false end
-	for _, r in ipairs(gwRows) do r.frame.Visible = false end
-	for _, r in ipairs(bgRows) do r.frame.Visible = false end
-	for _, r in ipairs(configRows) do r.frame.Visible = false end
-	for _, r in ipairs(settingButtons) do r.Visible = false end
-	for _, r in ipairs(profileButtons) do r.Visible = false end
-	if playerListContainer then playerListContainer.Visible = false end
-	if profileContainer then profileContainer.Visible = false; stopOnlineTimer() end
-	if bgContainer then bgContainer.Visible = false end
-	if configContainer then configContainer.Visible = false end
-	if langContainer then langContainer.Visible = false end
-end
-
-local function showMainRows() for _, r in ipairs(rows) do r.frame.Visible = true end end
-local function showRows(store) for _, r in ipairs(store) do r.frame.Visible = true end end
-
-local function renderStore(store, total)
-	for i, r in ipairs(store) do
-		local isSel = (i == selected)
-		r.frame.BackgroundColor3 = isSel and ROW_SELECTED or ROW
-		r.frame.BackgroundTransparency = ROW_TRANSPARENCY
-		local targetX = isSel and 28 or 18
-		TweenService:Create(r.label, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(targetX, 0) }):Play()
-		TweenService:Create(r.arrow, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.new(1, isSel and -20 or -12, 0.5, 0) }):Play()
-	end
-	if selected > 0 then lastSelected = selected end
-	counter.Text = lastSelected .. "/" .. total
-end
-
-local function renderMain() renderStore(rows, itemCount) end
-local function renderCatalogue() renderStore(catalogueRows, #CATALOGUE_ITEMS) end
-local function renderMM() renderStore(mmRows, #MM_ITEMS) end
-local function renderGW() renderStore(gwRows, #GW_ITEMS) end
-
-local function updateHeaderTabs(activeTabName)
-	for name, tab in pairs(headerTabs) do
-		if name == activeTabName then
-			tab.btn.TextTransparency = 0
-		else
-			tab.btn.TextTransparency = 0.5
-		end
-	end
-end
-
-local function goTo(view)
-	currentView = view
-	selected = 0
-	hideAllSubRows()
-	
-	if view == "main" then
-		updateHeaderTabs("Main")
-		showMainRows()
-		renderMain()
-	elseif view == "players" then
-		updateHeaderTabs("Players")
-		playerListContainer.Visible = true
-		refreshPlayerList()
-		counter.Text = (currentLang == "en" and "List" or "Liste")
-	elseif view == "catalogue" then
-		updateHeaderTabs("Main")
-		showRows(catalogueRows)
-		renderCatalogue()
-	elseif view == "mm" then
-		updateHeaderTabs("Main")
-		showRows(mmRows)
-		renderMM()
-	elseif view == "gw" then
-		updateHeaderTabs("Main")
-		showRows(gwRows)
-		renderGW()
-	elseif view == "param" then
-		updateHeaderTabs("Setting")
-		for _, r in ipairs(settingButtons) do r.Visible = true end
-		counter.Text = (currentLang == "en" and "Settings" or "Setting")
-	elseif view == "profile" then
-		updateHeaderTabs("Profile")
-		profileContainer.Visible = true
-		startOnlineTimer()
-		counter.Text = "Profile"
-	end
-end
-
--- Actions
-local mainActions = {
-	["Catalogue Avatar"] = function() goTo("catalogue") end,
-	["Avatar Catalogue"] = function() goTo("catalogue") end,
-	["Murder Mystery"]   = function() goTo("mm") end,
-	["Murder vs Sheriff"] = function() toast("Murder vs Sheriff") end,
-	["Rivals"]           = function() toast("Rivals") end,
-	["Guild Wars"]       = function() goTo("gw") end,
+local GUN_SOUNDS = {
+	Bubble = 5400707471,
+	Bruh = 5044897021,
+	Osu = 7147454322,
+	Vine = 5153845714,
+	Click = 12222242,
+	Tap = 4545151526,
+	Tick = 153713342,
+	Chime = 165413153,
+	Ping = 12222216,
+	Swoosh = 5153954203,
+	Buzz = 138080511,
 }
 
-headerTabs["Main"].btn.MouseButton1Click:Connect(function() goTo("main") end)
-headerTabs["Players"].btn.MouseButton1Click:Connect(function() goTo("players") end)
-headerTabs["Setting"].btn.MouseButton1Click:Connect(function() goTo("param") end)
-headerTabs["Profile"].btn.MouseButton1Click:Connect(function() goTo("profile") end)
-
-local function activateMain()
-	if selected == 0 then return end
-	local item = TABS[1].items[selected]
-	local comingSoonText = currentLang == "en" and "Coming soon..." or "À venir..."
-	if item.comingSoon then toast(comingSoonText); return end
-	local fn = mainActions[item.name]
-	if fn then fn() else toast(item.name) end
+do
+	local list = {}
+	for name, id in pairs(GUN_SOUNDS) do
+		local sound = Instance.new("Sound")
+		sound.Name = "WrenchPopAudio" .. name
+		sound.SoundId = "rbxassetid://" .. id
+		sound.Volume = 1
+		sound.Parent = game:GetService("SoundService")
+		gunSoundObjects[name] = sound
+		table.insert(list, sound)
+	end
+	-- Load them now, so the first shot is not late; report the ones that cannot be loaded.
+	task.spawn(function()
+		pcall(function()
+			game:GetService("ContentProvider"):PreloadAsync(list)
+		end)
+		for name, sound in pairs(gunSoundObjects) do
+			if not sound.IsLoaded then
+				quietLog("[ESP] gun sound " .. name .. " did not load (private or removed audio): pick another one")
+			end
+		end
+	end)
 end
 
-local function wireStore(store, viewName, activator)
-	for i, r in ipairs(store) do
-		r.frame.MouseEnter:Connect(function()
-			if currentView ~= viewName then return end
-			selected = i
-			if viewName == "main" then renderMain() end
+table.insert(globalConnections, {
+	Disconnect = function()
+		for _, sound in pairs(gunSoundObjects) do
+			pcall(function()
+				sound:Destroy()
+			end)
+		end
+		table.clear(gunSoundObjects)
+	end,
+})
+
+------------------------------------------------------------------------------------------------
+-- Game FOV: sets the camera's field of view (Roblox accepts 1 to 120; its normal value is 70). The
+-- game's own FOV changes (aiming zoom, sprint...) are kept: they are shifted by the same amount, so
+-- the FOV you set is the one you see when walking, and aiming still zooms in. Turning the option off
+-- gives the game's own value back. Local only.
+------------------------------------------------------------------------------------------------
+
+local fovBase = nil -- the game's own FOV last seen
+local fovLast = nil -- the FOV this script wrote last
+
+RunService:BindToRenderStep("WrenchEspFov", Enum.RenderPriority.Camera.Value + 2, function()
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local current = camera.FieldOfView
+	if fovLast == nil or math.abs(current - fovLast) > 0.001 then
+		fovBase = current -- the game changed it (or first frame): that is the new base
+	end
+	if Config.CustomFov and fovBase then
+		local wanted = math.clamp(fovBase + (Config.GameFov - 70), 1, 120)
+		camera.FieldOfView = wanted
+		fovLast = wanted
+	else
+		fovLast = current
+	end
+end)
+table.insert(globalConnections, {
+	Disconnect = function()
+		pcall(function()
+			RunService:UnbindFromRenderStep("WrenchEspFov")
 		end)
-		r.frame.MouseLeave:Connect(function()
-			if currentView ~= viewName then return end
-			if selected == i then
-				selected = 0
-				if viewName == "main" then renderMain() end
+		local camera = workspace.CurrentCamera
+		if camera and fovBase and fovLast and math.abs(camera.FieldOfView - fovLast) < 0.001 then
+			camera.FieldOfView = fovBase
+		end
+	end,
+})
+
+------------------------------------------------------------------------------------------------
+-- Crosshair: a custom sight drawn at the centre of the screen (local only). Shape, colour and size are
+-- chosen in the Fast category. The game's own crosshair is not removed.
+------------------------------------------------------------------------------------------------
+
+local crosshairGui = Instance.new("ScreenGui")
+crosshairGui.Name = "WrenchEspCrosshair"
+crosshairGui.ResetOnSpawn = false
+crosshairGui.IgnoreGuiInset = true
+crosshairGui.DisplayOrder = 997
+crosshairGui.Parent = rootParent
+
+local crosshairRoot = Instance.new("Frame")
+crosshairRoot.AnchorPoint = Vector2.new(0.5, 0.5)
+crosshairRoot.Position = UDim2.fromScale(0.5, 0.5)
+crosshairRoot.Size = UDim2.fromOffset(0, 0)
+crosshairRoot.BackgroundTransparency = 1
+crosshairRoot.Parent = crosshairGui
+
+local crosshairParts = {} -- pieces whose colour follows Config.CrosshairColor
+local crosshairSignature = nil
+
+local function crosshairColor()
+	if Config.CrosshairColor == "Rainbow" then
+		return Color3.fromHSV((os.clock() * 0.5) % 1, 1, 1)
+	end
+	return CAR_COLORS[Config.CrosshairColor] or Color3.new(1, 1, 1)
+end
+
+local function crosshairBar(width, height, x, y, rotation)
+	local bar = Instance.new("Frame")
+	bar.AnchorPoint = Vector2.new(0.5, 0.5)
+	bar.Size = UDim2.fromOffset(width, height)
+	bar.Position = UDim2.fromOffset(x, y)
+	bar.Rotation = rotation or 0
+	bar.BorderSizePixel = 0
+	bar.Parent = crosshairRoot
+	table.insert(crosshairParts, { object = bar, kind = "fill" })
+	return bar
+end
+
+local function crosshairRebuild()
+	crosshairRoot:ClearAllChildren()
+	table.clear(crosshairParts)
+	local size = math.max(Config.CrosshairSize, 2)
+	local thick = math.max(2, math.floor(size / 8))
+	local shape = Config.CrosshairShape
+	if shape == "Dot" then
+		local dot = crosshairBar(math.max(size / 2, 3), math.max(size / 2, 3), 0, 0)
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(1, 0)
+		c.Parent = dot
+	elseif shape == "Cross" then
+		local gap = math.floor(size / 4)
+		local arm = size / 2 - gap
+		crosshairBar(thick, arm, 0, -(gap + arm / 2))
+		crosshairBar(thick, arm, 0, gap + arm / 2)
+		crosshairBar(arm, thick, -(gap + arm / 2), 0)
+		crosshairBar(arm, thick, gap + arm / 2, 0)
+	elseif shape == "X" then
+		crosshairBar(thick, size, 0, 0, 45)
+		crosshairBar(thick, size, 0, 0, -45)
+	elseif shape == "Circle" or shape == "Square" then
+		local ring = Instance.new("Frame")
+		ring.AnchorPoint = Vector2.new(0.5, 0.5)
+		ring.Size = UDim2.fromOffset(size, size)
+		ring.Position = UDim2.fromOffset(0, 0)
+		ring.BackgroundTransparency = 1
+		ring.BorderSizePixel = 0
+		ring.Parent = crosshairRoot
+		local stroke = Instance.new("UIStroke")
+		stroke.Thickness = math.max(1.5, thick / 2)
+		stroke.Parent = ring
+		table.insert(crosshairParts, { object = stroke, kind = "stroke" })
+		if shape == "Circle" then
+			local c = Instance.new("UICorner")
+			c.CornerRadius = UDim.new(1, 0)
+			c.Parent = ring
+		end
+	end
+end
+
+table.insert(globalConnections, RunService.RenderStepped:Connect(function()
+	crosshairGui.Enabled = Config.Crosshair
+	if not Config.Crosshair then
+		return
+	end
+	local signature = Config.CrosshairShape .. "|" .. tostring(Config.CrosshairSize)
+	if signature ~= crosshairSignature then
+		crosshairSignature = signature
+		crosshairRebuild()
+	end
+	local color = crosshairColor()
+	for _, piece in ipairs(crosshairParts) do
+		if piece.kind == "stroke" then
+			piece.object.Color = color
+		else
+			piece.object.BackgroundColor3 = color
+		end
+	end
+end))
+
+table.insert(globalConnections, {
+	Disconnect = function()
+		pcall(function()
+			crosshairGui:Destroy()
+		end)
+	end,
+})
+
+------------------------------------------------------------------------------------------------
+-- Silent aim circle: the area (SilentAimFov pixels around the cursor) where an enemy's head is picked.
+------------------------------------------------------------------------------------------------
+
+local circleGui = Instance.new("ScreenGui")
+circleGui.Name = "WrenchEspCircle"
+circleGui.ResetOnSpawn = false
+circleGui.IgnoreGuiInset = true -- GetMouseLocation is in viewport coordinates, inset included
+circleGui.DisplayOrder = 998
+circleGui.Parent = rootParent
+
+local circle = Instance.new("Frame")
+circle.AnchorPoint = Vector2.new(0.5, 0.5)
+circle.BackgroundTransparency = 1
+circle.BorderSizePixel = 0
+circle.Visible = false
+circle.Parent = circleGui
+local circleCorner = Instance.new("UICorner")
+circleCorner.CornerRadius = UDim.new(1, 0)
+circleCorner.Parent = circle
+local circleStroke = Instance.new("UIStroke")
+circleStroke.Color = Color3.fromRGB(255, 255, 255)
+circleStroke.Transparency = 0.4
+circleStroke.Thickness = 1.5
+circleStroke.Parent = circle
+
+table.insert(globalConnections, RunService.RenderStepped:Connect(function()
+	circle.Visible = Config.SilentAim and Config.SilentAimShowCircle
+	local camera = workspace.CurrentCamera
+	if circle.Visible and camera then
+		local center = Config.SilentAimFixedCenter and camera.ViewportSize / 2 or UserInputService:GetMouseLocation()
+		circle.Position = UDim2.fromOffset(center.X, center.Y)
+		circle.Size = UDim2.fromOffset(Config.SilentAimFov * 2, Config.SilentAimFov * 2)
+	end
+end))
+
+------------------------------------------------------------------------------------------------
+-- Free cam: the camera becomes Scriptable and flies by itself while the character stays where it is.
+-- Hold the right mouse button to look, W/A/S/D to move, E up, Q down, Left Shift = x3 speed,
+-- mouse wheel changes the speed. The game's own movement controls are switched off meanwhile and
+-- switched back on when the option is turned off or the script is unloaded.
+------------------------------------------------------------------------------------------------
+
+local freeCam = { active = false, yaw = 0, pitch = 0, position = Vector3.zero, speed = nil, controls = nil, saved = nil }
+
+local function freeCamControls()
+	if freeCam.controls ~= nil then
+		return freeCam.controls or nil
+	end
+	local ok, controls = pcall(function()
+		return require(localPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule", 2)):GetControls()
+	end)
+	freeCam.controls = (ok and controls) or false
+	return freeCam.controls or nil
+end
+
+local function freeCamStop()
+	if not freeCam.active then
+		return
+	end
+	freeCam.active = false
+	pcall(RunService.UnbindFromRenderStep, RunService, "WrenchEspFreeCam")
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	local camera = workspace.CurrentCamera
+	if camera and freeCam.saved then
+		camera.CameraType = freeCam.saved.type
+		local humanoid = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+		camera.CameraSubject = humanoid or freeCam.saved.subject
+	end
+	local controls = freeCamControls()
+	if controls then
+		pcall(controls.Enable, controls)
+	end
+	freeCam.saved = nil
+end
+
+local function freeCamStart()
+	local camera = workspace.CurrentCamera
+	if freeCam.active or not camera then
+		return
+	end
+	freeCam.active = true
+	freeCam.saved = { type = camera.CameraType, subject = camera.CameraSubject }
+	freeCam.position = camera.CFrame.Position
+	local pitch, yaw = camera.CFrame:ToOrientation()
+	freeCam.pitch, freeCam.yaw = pitch, yaw
+	freeCam.speed = Config.FreeCamSpeed
+	camera.CameraType = Enum.CameraType.Scriptable
+	local controls = freeCamControls()
+	if controls then
+		pcall(controls.Disable, controls)
+	end
+	RunService:BindToRenderStep("WrenchEspFreeCam", Enum.RenderPriority.Camera.Value + 3, function(dt)
+		local cam = workspace.CurrentCamera
+		if not (freeCam.active and cam) then
+			return
+		end
+		cam.CameraType = Enum.CameraType.Scriptable
+		if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+			local delta = UserInputService:GetMouseDelta()
+			freeCam.yaw -= math.rad(delta.X * 0.25)
+			freeCam.pitch = math.clamp(freeCam.pitch - math.rad(delta.Y * 0.25), math.rad(-89), math.rad(89))
+		else
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end
+		local rotation = CFrame.fromOrientation(freeCam.pitch, freeCam.yaw, 0)
+		local move = Vector3.zero
+		local function down(key)
+			return UserInputService:IsKeyDown(key)
+		end
+		if not UserInputService:GetFocusedTextBox() then
+			if down(Enum.KeyCode.W) then move += rotation.LookVector end
+			if down(Enum.KeyCode.S) then move -= rotation.LookVector end
+			if down(Enum.KeyCode.D) then move += rotation.RightVector end
+			if down(Enum.KeyCode.A) then move -= rotation.RightVector end
+			if down(Enum.KeyCode.E) then move += Vector3.yAxis end
+			if down(Enum.KeyCode.Q) then move -= Vector3.yAxis end
+		end
+		local speed = freeCam.speed or Config.FreeCamSpeed
+		if down(Enum.KeyCode.LeftShift) then
+			speed *= 3
+		end
+		if move.Magnitude > 0 then
+			freeCam.position += move.Unit * speed * dt
+		end
+		cam.CFrame = CFrame.new(freeCam.position) * rotation
+	end)
+end
+
+table.insert(globalConnections, UserInputService.InputChanged:Connect(function(input, processed)
+	if freeCam.active and input.UserInputType == Enum.UserInputType.MouseWheel then
+		local base = freeCam.speed or Config.FreeCamSpeed
+		freeCam.speed = math.clamp(base * (1.15 ^ input.Position.Z), 5, 500)
+	end
+end))
+
+table.insert(globalConnections, RunService.Heartbeat:Connect(function()
+	if Config.FreeCam and not freeCam.active then
+		freeCamStart()
+	elseif not Config.FreeCam and freeCam.active then
+		freeCamStop()
+	elseif freeCam.active and freeCam.speed and Config.FreeCamSpeed ~= freeCam.lastBox then
+		-- the number box was edited: it sets the speed again
+		freeCam.speed = Config.FreeCamSpeed
+	end
+	freeCam.lastBox = Config.FreeCamSpeed
+end))
+
+table.insert(globalConnections, {
+	Disconnect = function()
+		freeCamStop()
+	end,
+})
+
+------------------------------------------------------------------------------------------------
+-- Saved config: "Save config" writes every on/off, number and text setting to a file with the
+-- executor's writefile (Mulba_config.json, in its workspace folder); the file is read back each time the
+-- script starts, so your choices come back. "Reset" deletes nothing: it only loads the defaults of this
+-- script version for this session. Needs writefile/readfile/isfile in your executor.
+------------------------------------------------------------------------------------------------
+
+local CONFIG_FILE = "Mulba_config.json"
+local configDefaults = {}
+for key, value in pairs(Config) do
+	local kind = type(value)
+	if kind == "boolean" or kind == "number" or kind == "string" then
+		configDefaults[key] = value
+	end
+end
+
+local function configSave()
+	if not (writefile and typeof(writefile) == "function") then
+		quietLog("[ESP] config: writefile is not available in this executor")
+		return false
+	end
+	local data = {}
+	for key in pairs(configDefaults) do
+		data[key] = Config[key]
+	end
+	local ok, err = pcall(function()
+		writefile(CONFIG_FILE, game:GetService("HttpService"):JSONEncode(data))
+	end)
+	if not ok then
+		quietLog("[ESP] config: save failed: " .. tostring(err))
+	end
+	return ok
+end
+
+local function configLoad()
+	if not (readfile and isfile and isfile(CONFIG_FILE)) then
+		return false
+	end
+	local ok, data = pcall(function()
+		return game:GetService("HttpService"):JSONDecode(readfile(CONFIG_FILE))
+	end)
+	if not ok or type(data) ~= "table" then
+		quietLog("[ESP] config: file unreadable")
+		return false
+	end
+	local count = 0
+	for key, value in pairs(data) do
+		if configDefaults[key] ~= nil and type(value) == type(configDefaults[key]) then
+			Config[key] = value
+			count += 1
+		end
+	end
+	quietLog(("[ESP] config: %d saved settings loaded from %s"):format(count, CONFIG_FILE))
+	return true
+end
+
+local function configReset()
+	for key, value in pairs(configDefaults) do
+		Config[key] = value
+	end
+end
+
+configLoad() -- before the panel is built, so its rows show the saved values
+Config.FreeCam = false -- never start with the camera detached
+
+------------------------------------------------------------------------------------------------
+-- Panel: small, dark, draggable, collapsible.
+------------------------------------------------------------------------------------------------
+
+local buttonGui = Instance.new("ScreenGui")
+buttonGui.Name = "WrenchEspPanel"
+buttonGui.ResetOnSpawn = false
+buttonGui.DisplayOrder = 999
+buttonGui.Parent = rootParent
+
+local Theme = {
+	Panel = Color3.fromRGB(0, 0, 0),
+	Row = Color3.fromRGB(18, 18, 18),
+	Off = Color3.fromRGB(70, 70, 70),
+	Accent = Color3.fromRGB(255, 255, 255),
+	Text = Color3.fromRGB(235, 235, 245),
+	Muted = Color3.fromRGB(150, 150, 150),
+	Danger = Color3.fromRGB(255, 92, 100),
+}
+
+local function corner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+	return c
+end
+
+local function makeText(parent, text, size, color, font)
+	local t = Instance.new("TextLabel")
+	t.BackgroundTransparency = 1
+	t.Text = text
+	t.TextSize = size
+	t.TextColor3 = color
+	t.Font = font or Enum.Font.GothamMedium
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.Parent = parent
+	return t
+end
+
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.Size = UDim2.fromOffset(390, 0)
+panel.AutomaticSize = Enum.AutomaticSize.Y
+panel.Position = UDim2.new(1, -406, 0, 16)
+panel.BackgroundColor3 = Theme.Panel
+panel.BorderSizePixel = 0
+panel.Parent = buttonGui
+corner(panel, 10)
+
+local panelStroke = Instance.new("UIStroke")
+panelStroke.Color = Color3.fromRGB(52, 52, 66)
+panelStroke.Thickness = 1
+panelStroke.Parent = panel
+
+local panelLayout = Instance.new("UIListLayout")
+panelLayout.SortOrder = Enum.SortOrder.LayoutOrder
+panelLayout.Parent = panel
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 32)
+header.BackgroundTransparency = 1
+header.LayoutOrder = 1
+header.Parent = panel
+
+local accentDot = Instance.new("Frame")
+accentDot.Size = UDim2.fromOffset(8, 8)
+accentDot.Position = UDim2.fromOffset(12, 12)
+accentDot.BackgroundColor3 = Theme.Accent
+accentDot.BorderSizePixel = 0
+accentDot.Parent = header
+corner(accentDot, 4)
+
+local title = makeText(header, "Mulba", 14, Theme.Text, Enum.Font.GothamBold)
+title.Position = UDim2.fromOffset(28, 0)
+title.Size = UDim2.new(1, -64, 1, 0)
+
+local collapse = Instance.new("TextButton")
+collapse.Size = UDim2.fromOffset(24, 24)
+collapse.Position = UDim2.new(1, -30, 0, 4)
+collapse.BackgroundTransparency = 1
+collapse.Text = "-"
+collapse.TextSize = 18
+collapse.Font = Enum.Font.GothamBold
+collapse.TextColor3 = Theme.Muted
+collapse.Parent = header
+
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, 0, 0, 0)
+body.AutomaticSize = Enum.AutomaticSize.Y
+body.BackgroundTransparency = 1
+body.LayoutOrder = 2
+body.Parent = panel
+
+local bodyLayout = Instance.new("UIListLayout")
+bodyLayout.Padding = UDim.new(0, 4)
+bodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+bodyLayout.Parent = body
+
+local bodyPadding = Instance.new("UIPadding")
+bodyPadding.PaddingLeft = UDim.new(0, 8)
+bodyPadding.PaddingRight = UDim.new(0, 8)
+bodyPadding.PaddingBottom = UDim.new(0, 8)
+bodyPadding.Parent = body
+
+local switchSyncs = {}
+local rowParent = body -- where addToggle / addNumberBox put their rows (the current tab)
+local tweenInfo = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+-- boxKey (optional): a small number box on the same row, bound to that Config key.
+local function addToggle(order, labelText, configKey, boxKey)
+	local row = Instance.new("TextButton")
+	row.Size = UDim2.new(1, 0, 0, 28)
+	row.BackgroundColor3 = Theme.Row
+	row.BorderSizePixel = 0
+	row.AutoButtonColor = false
+	row.Text = ""
+	row.LayoutOrder = order
+	row.Parent = rowParent
+	corner(row, 7)
+
+	local text = makeText(row, labelText, 13, Theme.Text)
+	text.Position = UDim2.fromOffset(10, 0)
+	text.Size = UDim2.new(1, -60, 1, 0)
+
+	local track = Instance.new("Frame")
+	track.Size = UDim2.fromOffset(32, 16)
+	track.Position = UDim2.new(1, -42, 0.5, -8)
+	track.BorderSizePixel = 0
+	track.Parent = row
+	corner(track, 8)
+
+	if boxKey then
+		local box = Instance.new("TextBox")
+		box.Size = UDim2.fromOffset(40, 20)
+		box.Position = UDim2.new(1, -90, 0.5, -10)
+		box.BackgroundColor3 = Color3.new(1, 1, 1)
+		box.BorderSizePixel = 0
+		box.ClearTextOnFocus = true
+		box.Text = tostring(Config[boxKey])
+		box.TextSize = 12
+		box.Font = Enum.Font.GothamBold
+		box.TextColor3 = Color3.new(0, 0, 0)
+		box.Parent = row
+		corner(box, 6)
+		box.FocusLost:Connect(function()
+			local cleaned = string.gsub(string.gsub(box.Text, ",", "."), "[^%d%.%-]", "")
+			local value = tonumber(cleaned)
+			if value and value == value then
+				Config[boxKey] = math.clamp(value, 1, boxKey == "GameFov" and 120 or Config.SpeedMax)
+				if boxKey == "RapidFireMultiplier" then
+					Config.RapidFireAuto = false -- a typed value means manual
+				end
+			end
+			box.Text = tostring(Config[boxKey])
+		end)
+	end
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(12, 12)
+	knob.BackgroundColor3 = Color3.new(1, 1, 1)
+	knob.BorderSizePixel = 0
+	knob.Parent = track
+	corner(knob, 6)
+
+	local function sync(animate)
+		local on = Config[configKey] == true
+		local trackColor = on and Theme.Accent or Theme.Off
+		local knobColor = on and Color3.new(0, 0, 0) or Color3.new(1, 1, 1)
+		local knobPos = on and UDim2.fromOffset(18, 2) or UDim2.fromOffset(2, 2)
+		if animate then
+			TweenService:Create(track, tweenInfo, { BackgroundColor3 = trackColor }):Play()
+			TweenService:Create(knob, tweenInfo, { Position = knobPos, BackgroundColor3 = knobColor }):Play()
+		else
+			track.BackgroundColor3 = trackColor
+			knob.Position = knobPos
+			knob.BackgroundColor3 = knobColor
+		end
+	end
+
+	row.MouseButton1Click:Connect(function()
+		Config[configKey] = not Config[configKey]
+		sync(true)
+	end)
+
+	sync(false)
+	table.insert(switchSyncs, sync)
+end
+
+-- Typed number field: Enter or click-away applies it, invalid input reverts to the current value.
+local function addNumberBox(order, labelText, configKey)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 28)
+	row.BackgroundColor3 = Theme.Row
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.Parent = rowParent
+	corner(row, 7)
+
+	local text = makeText(row, labelText, 13, Theme.Text)
+	text.Position = UDim2.fromOffset(10, 0)
+	text.Size = UDim2.new(1, -80, 1, 0)
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.fromOffset(52, 20)
+	box.Position = UDim2.new(1, -60, 0.5, -10)
+	box.BackgroundColor3 = Color3.new(1, 1, 1)
+	box.BorderSizePixel = 0
+	box.ClearTextOnFocus = true
+	box.Text = tostring(Config[configKey])
+	box.PlaceholderText = "0"
+	box.TextSize = 13
+	box.Font = Enum.Font.GothamBold
+	box.TextColor3 = Color3.new(0, 0, 0)
+	box.Parent = row
+	corner(box, 6)
+
+	box.FocusLost:Connect(function()
+		-- Accept "120", " 120 ", "120,5": keep digits, dot and minus only.
+		local cleaned = string.gsub(string.gsub(box.Text, ",", "."), "[^%d%.%-]", "")
+		local value = tonumber(cleaned)
+		if value and value == value then
+			Config[configKey] = math.clamp(value, Config.SpeedMin, Config.SpeedMax)
+		end
+		box.Text = tostring(Config[configKey])
+	end)
+end
+
+-- Row with a button that cycles through a fixed list of text values.
+local function addChoice(order, labelText, configKey, options)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 28)
+	row.BackgroundColor3 = Theme.Row
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.Parent = rowParent
+	corner(row, 7)
+
+	local text = makeText(row, labelText, 13, Theme.Text)
+	text.Position = UDim2.fromOffset(10, 0)
+	text.Size = UDim2.new(1, -80, 1, 0)
+
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.fromOffset(52, 20)
+	button.Position = UDim2.new(1, -60, 0.5, -10)
+	button.BackgroundColor3 = Color3.new(1, 1, 1)
+	button.BorderSizePixel = 0
+	button.AutoButtonColor = true
+	button.TextSize = 12
+	button.Font = Enum.Font.GothamBold
+	button.TextColor3 = Color3.new(0, 0, 0)
+	button.Parent = row
+	corner(button, 6)
+
+	local function show()
+		button.Text = tostring(Config[configKey])
+	end
+	button.MouseButton1Click:Connect(function()
+		local index = table.find(options, Config[configKey]) or 0
+		Config[configKey] = options[index % #options + 1]
+		show()
+	end)
+	show()
+end
+
+-- A plain button row; the text shows what happened for a moment.
+local function addButton(order, labelText, onClick)
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.new(1, 0, 0, 28)
+	button.BackgroundColor3 = Color3.new(1, 1, 1)
+	button.BorderSizePixel = 0
+	button.AutoButtonColor = true
+	button.Text = labelText
+	button.TextSize = 13
+	button.Font = Enum.Font.GothamBold
+	button.TextColor3 = Color3.new(0, 0, 0)
+	button.LayoutOrder = order
+	button.Parent = rowParent
+	corner(button, 7)
+	button.MouseButton1Click:Connect(function()
+		local ok = onClick()
+		button.Text = (ok == false) and "Failed (see console)" or "Done"
+		task.delay(1.2, function()
+			if button.Parent then
+				button.Text = labelText
 			end
 		end)
-		r.frame.MouseButton1Click:Connect(function()
-			if currentView ~= viewName then return end
-			selected = i
-			if viewName == "main" then renderMain() end
-			activator()
-		end)
-	end
-end
-
-wireStore(rows, "main", activateMain)
-
--- Wiring Setting
-settingButtons[1].MouseButton1Click:Connect(function()
-	hideAllSubRows()
-	configContainer.Visible = true
-	counter.Text = "Config"
-end)
-
-settingButtons[2].MouseButton1Click:Connect(function()
-	hideAllSubRows()
-	bgContainer.Visible = true
-	counter.Text = (currentLang == "en" and "Background" or "Fond")
-end)
-
-settingButtons[3].MouseButton1Click:Connect(function()
-	if radarEnabled then stopRadar() else startRadar() end
-end)
-
--- Bouton Stats
-settingButtons[4].MouseButton1Click:Connect(function()
-	if statsEnabled then stopStats() else startStats() end
-end)
-
--- Bouton Langue
-settingButtons[5].MouseButton1Click:Connect(function()
-	hideAllSubRows()
-	langContainer.Visible = true
-	counter.Text = (currentLang == "en" and "Language" or "Langue")
-end)
-
--- Bouton Unload
-settingButtons[6].MouseButton1Click:Connect(function()
-	print("=== UNLOAD CLICKED ===")
-	unloadMenu()
-end)
-
--- =========================================================
--- MISE À JOUR AUTO ET DRAG
--- =========================================================
-
--- Mise à jour auto
-Players.PlayerAdded:Connect(function()
-	if currentView == "players" then refreshPlayerList() end
-end)
-Players.PlayerRemoving:Connect(function(p)
-	if currentView == "players" then refreshPlayerList() end
-	if radarDots[p] then radarDots[p]:Destroy(); radarDots[p] = nil end
-end)
-
--- Drag
-local dragging, dragStart, startPos
-banner.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging, dragStart, startPos = true, input.Position, main.Position
-	end
-end)
-UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-		local d = input.Position - dragStart
-		local vp = gui.AbsoluteSize
-		local limitX = math.max(0, vp.X / 2 - WIDTH / 2)
-		local limitY = math.max(0, vp.Y / 2 - totalHeight / 2)
-		local x = math.clamp(startPos.X.Offset + d.X, -limitX, limitX)
-		local y = math.clamp(startPos.Y.Offset + d.Y, -limitY, limitY)
-		TweenService:Create(main, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = UDim2.new(startPos.X.Scale, x, startPos.Y.Scale, y),
-		}):Play()
-	end
-end)
-UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = false
-	end
-end)
-
--- Intro
-
-local function playIntro()
-	for i, r in ipairs(rows) do
-		r.label.TextTransparency = 1
-		r.arrow.TextTransparency = 1
-		if r.badge then r.badge.TextTransparency = 1 end
-		r.label.Position = UDim2.fromOffset(2, 0)
-		local info = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0.12 + (i - 1) * 0.045)
-		TweenService:Create(r.label, info, { Position = UDim2.fromOffset(18, 0), TextTransparency = 0 }):Play()
-		TweenService:Create(r.arrow, info, { TextTransparency = 0 }):Play()
-		if r.badge then TweenService:Create(r.badge, info, { TextTransparency = 0 }):Play() end
-	end
-end
-
-local isOpen = true
-local function setOpen(open)
-	if open then
-		main.Visible = true
-		selected = 0
-		if currentView == "main" then renderMain() end
-		playIntro()
-	end
-	local tw = TweenService:Create(scale, TweenInfo.new(0.35, Enum.EasingStyle.Back, open and Enum.EasingDirection.Out or Enum.EasingDirection.In), { Scale = open and 1 or 0 })
-	tw:Play()
-	if not open then tw.Completed:Wait(); main.Visible = false end
-end
-
-UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then return end
-	if input.KeyCode == Enum.KeyCode.RightShift then
-		isOpen = not isOpen
-		setOpen(isOpen)
-	end
-end)
-
--- Lancement
-task.spawn(function()
-	-- Cacher le menu au démarrage
-	main.Visible = false
-	scale.Scale = 0
-	
-	-- Afficher le texte intro avec effet fondu
-	introText.Text = ""
-	introText.TextTransparency = 0
-	
-	-- Afficher les barres de son
-	introSoundBars.Visible = true
-	
-	-- Jouer le son du loader
-	local soundPlayed = false
-	if loaderSound.SoundId ~= "" then
-		loaderSound:Play()
-		soundPlayed = true
-	end
-	
-	-- Animer les barres de son
-	introBarsThread = task.spawn(animateIntroBars)
-	
-	-- Afficher le texte lettre par lettre
-	local dialogueMessage = "Salut Mulba ! Ton menu est enfin prêt, si tu as besoin je suis toujours là"
-	introThread = task.spawn(function()
-		typewriterEffect(introText, dialogueMessage, 0.05)
 	end)
-	
-	-- Attendre que le texte soit fini d'être écrit
-	if introThread then
-		task.wait(dialogueMessage:len() * 0.05 + 0.5)
+end
+
+-- Categories side by side; each one shows its own options below.
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, 0, 0, 0)
+tabBar.AutomaticSize = Enum.AutomaticSize.Y
+tabBar.BackgroundTransparency = 1
+tabBar.LayoutOrder = 0
+tabBar.Parent = body
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Wraps = true
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.Parent = tabBar
+
+local tabs = {}
+local function selectTab(chosen)
+	for _, tab in ipairs(tabs) do
+		local on = tab == chosen
+		tab.content.Visible = on
+		tab.button.BackgroundColor3 = on and Color3.new(1, 1, 1) or Theme.Row
+		tab.button.TextColor3 = on and Color3.new(0, 0, 0) or Theme.Text
 	end
-	
-	-- Attendre 3 secondes supplémentaires après l'écriture
-	task.wait(3)
-	
-	-- Faire disparaître le texte et les barres
-	local fadeOut = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-	TweenService:Create(introText, fadeOut, { TextTransparency = 1 }):Play()
-	
-	for _, bar in ipairs(introBars) do
-		TweenService:Create(bar, fadeOut, { BackgroundTransparency = 1 }):Play()
-	end
-	
-	task.wait(0.5)
-	
-	-- Cacher les éléments intro
-	introSoundBars.Visible = false
-	
-	-- Arrêter le son s'il joue encore
-	if loaderSound.IsPlaying then
-		loaderSound:Stop()
-	end
-	
-	-- Annuler les threads
-	if introThread then
-		pcall(function() task.cancel(introThread) end)
-		introThread = nil
-	end
-	if introBarsThread then
-		pcall(function() task.cancel(introBarsThread) end)
-		introBarsThread = nil
-	end
-	
-	-- Ne pas démarrer la musique automatiquement
-	-- if config.music then
-	-- 	music:Play()
-	-- end
-	
-	-- Charger la langue depuis la config
-	if config.language then
-		currentLang = config.language
-		updateAllTranslations()
-	end
-	
-	-- Ouvrir le menu
-	goTo("main")
-	setOpen(true)
+end
+
+local function addTab(name)
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.new(0, 0, 0, 24)
+	button.AutomaticSize = Enum.AutomaticSize.X
+	button.BackgroundColor3 = Theme.Row
+	button.BorderSizePixel = 0
+	button.AutoButtonColor = false
+	button.Text = name
+	button.TextSize = 12
+	button.Font = Enum.Font.GothamBold
+	button.TextColor3 = Theme.Text
+	button.LayoutOrder = #tabs + 1
+	button.Parent = tabBar
+	corner(button, 6)
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 8)
+	pad.PaddingRight = UDim.new(0, 8)
+	pad.Parent = button
+
+	local content = Instance.new("Frame")
+	content.Size = UDim2.new(1, 0, 0, 0)
+	content.AutomaticSize = Enum.AutomaticSize.Y
+	content.BackgroundTransparency = 1
+	content.LayoutOrder = 1
+	content.Visible = false
+	content.Parent = body
+	local list = Instance.new("UIListLayout")
+	list.Padding = UDim.new(0, 4)
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Parent = content
+
+	local tab = { button = button, content = content }
+	table.insert(tabs, tab)
+	button.MouseButton1Click:Connect(function()
+		selectTab(tab)
+	end)
+	rowParent = content
+end
+
+addTab("ESP")
+addToggle(1, "ESP", "Enabled")
+addToggle(2, "Inventory", "ShowInventory")
+
+addTab("Combat")
+addToggle(1, "Aimbot", "Aimbot")
+addToggle(2, "Silent aim", "SilentAim")
+addNumberBox(3, "Silent aim FOV", "SilentAimFov")
+addToggle(4, "No recoil + spread", "NoRecoil")
+addToggle(5, "Instant reload", "InstantReload")
+addToggle(6, "Rapid fire", "RapidFire", "RapidFireMultiplier")
+addToggle(7, "Mute gun sounds", "MuteWeaponSounds")
+addChoice(8, "Tracer color", "TracerColor", { "Off", "Red", "Blue", "Green", "Yellow", "Black", "White", "Pink", "Orange", "Purple", "Rainbow" })
+addToggle(10, "FOV", "CustomFov", "GameFov")
+addChoice(9, "Gun sound", "GunSound", { "Off", "Bubble", "Bruh", "Osu", "Vine", "Click", "Tap", "Tick", "Chime", "Ping", "Swoosh", "Buzz" })
+
+addTab("Fast")
+addToggle(2, "Crosshair", "Crosshair", "CrosshairSize")
+addChoice(3, "Crosshair shape", "CrosshairShape", { "Cross", "Dot", "Circle", "Square", "X" })
+addChoice(4, "Crosshair color", "CrosshairColor", { "Red", "Blue", "Green", "Yellow", "Black", "White", "Pink", "Orange", "Purple", "Rainbow" })
+addToggle(5, "Free cam", "FreeCam", "FreeCamSpeed")
+
+addTab("Car")
+addToggle(1, "Car speed", "CarSpeedEnabled")
+addNumberBox(2, "Car speed value", "CarSpeed")
+addChoice(3, "Car color", "CarColor", { "Off", "Red", "Blue", "Green", "Yellow", "Black", "White", "Pink", "Orange", "Purple" })
+
+addTab("Config")
+addButton(0, "Copy shot report", function()
+	silentReport()
+	return true
 end)
+addButton(1, "Save config", configSave)
+addButton(2, "Load saved config", function()
+	local ok = configLoad()
+	if ok and refreshToggles then
+		refreshToggles()
+	end
+	return ok
+end)
+addButton(3, "Defaults (this session)", function()
+	configReset()
+	if refreshToggles then
+		refreshToggles()
+	end
+	return true
+end)
+
+-- The menu opens on Combat.
+selectTab(tabs[2] or tabs[1])
+rowParent = body
+
+-- Open in the middle of the screen: wait for the layout to give the panel its size, then centre it.
+task.spawn(function()
+	for _ = 1, 3 do
+		RunService.Heartbeat:Wait()
+	end
+	local view = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+	local size = panel.AbsoluteSize
+	panel.Position = UDim2.fromOffset(math.floor((view.X - size.X) / 2), math.floor((view.Y - size.Y) / 2))
+end)
+
+refreshToggles = function()
+	for _, sync in ipairs(switchSyncs) do
+		sync(true)
+	end
+end
+
+local unloadButton = Instance.new("TextButton")
+unloadButton.Size = UDim2.new(1, 0, 0, 28)
+unloadButton.BackgroundColor3 = Color3.new(1, 1, 1)
+unloadButton.BorderSizePixel = 0
+unloadButton.AutoButtonColor = true
+unloadButton.Text = "Unload"
+unloadButton.TextSize = 13
+unloadButton.Font = Enum.Font.GothamBold
+unloadButton.TextColor3 = Color3.new(0, 0, 0)
+unloadButton.LayoutOrder = 14
+unloadButton.Parent = body
+corner(unloadButton, 7)
+
+local hint = makeText(body, string.format("%s: toggle ESP", Config.ToggleKey.Name), 11, Theme.Muted)
+hint.Size = UDim2.new(1, 0, 0, 14)
+hint.LayoutOrder = 15
+
+unloadButton.MouseButton1Click:Connect(function()
+	unload()
+end)
+
+-- Collapse hides the whole panel and leaves a small round button where it was, to bring it back.
+local reopen = Instance.new("TextButton")
+reopen.Name = "Reopen"
+reopen.Size = UDim2.fromOffset(30, 30)
+reopen.BackgroundColor3 = Theme.Panel
+reopen.BackgroundTransparency = 0.55
+reopen.BorderSizePixel = 0
+reopen.AutoButtonColor = true
+reopen.Text = "M"
+reopen.TextColor3 = Color3.new(1, 1, 1)
+reopen.TextSize = 16
+reopen.Font = Enum.Font.GothamBold
+reopen.Visible = false
+reopen.Parent = buttonGui
+corner(reopen, 15)
+
+collapse.MouseButton1Click:Connect(function()
+	reopen.Position = UDim2.new(
+		panel.Position.X.Scale, panel.Position.X.Offset + panel.AbsoluteSize.X - 30,
+		panel.Position.Y.Scale, panel.Position.Y.Offset
+	)
+	panel.Visible = false
+	reopen.Visible = true
+end)
+
+-- The round button can be dragged; a click without movement reopens the panel
+-- (the panel comes back with its top-right corner where the button was left).
+do
+	local pressing, moved = false, false
+	local pressStart, startPos
+
+	reopen.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch
+		then
+			pressing, moved = true, false
+			pressStart = input.Position
+			startPos = reopen.Position
+		end
+	end)
+
+	table.insert(globalConnections, UserInputService.InputChanged:Connect(function(input)
+		if not pressing then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch
+		then
+			local delta = input.Position - pressStart
+			if moved or delta.Magnitude > 4 then
+				moved = true
+				reopen.Position = UDim2.new(
+					startPos.X.Scale, startPos.X.Offset + delta.X,
+					startPos.Y.Scale, startPos.Y.Offset + delta.Y
+				)
+			end
+		end
+	end))
+
+	table.insert(globalConnections, UserInputService.InputEnded:Connect(function(input)
+		if not pressing then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch
+		then
+			pressing = false
+			if not moved then
+				local pos = reopen.Position
+				panel.Position = UDim2.new(
+					pos.X.Scale, pos.X.Offset + 30 - panel.AbsoluteSize.X,
+					pos.Y.Scale, pos.Y.Offset
+				)
+				panel.Visible = true
+				reopen.Visible = false
+			end
+		end
+	end))
+end
+
+-- Drag by the header (mouse and touch).
+do
+	local dragging = false
+	local dragStart, startPos
+
+	header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch
+		then
+			dragging = true
+			dragStart = input.Position
+			startPos = panel.Position
+		end
+	end)
+
+	table.insert(globalConnections, UserInputService.InputChanged:Connect(function(input)
+		if not dragging then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch
+		then
+			local delta = input.Position - dragStart
+			panel.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end))
+
+	table.insert(globalConnections, UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch
+		then
+			dragging = false
+		end
+	end))
+end
+
+------------------------------------------------------------------------------------------------
+-- Unload: one cleanup path.
+------------------------------------------------------------------------------------------------
+
+unload = function()
+	carRestorePaint()
+	restoreRapidFire()
+	restoreReload()
+	unmuteAll()
+	restoreRecoil()
+	if shared.WrenchEspSilent then
+		shared.WrenchEspSilent.Handler = nil
+	end
+	buttonGui:Destroy()
+	circleGui:Destroy()
+	for _, c in ipairs(globalConnections) do
+		c:Disconnect()
+	end
+	table.clear(globalConnections)
+	for player in pairs(playerConnections) do
+		untrackPlayer(player)
+	end
+	for player in pairs(entries) do
+		clearVisuals(player)
+	end
+	container:Destroy()
+	if shared.WrenchEsp and shared.WrenchEsp.Unload == unload then
+		shared.WrenchEsp = nil
+	end
+end
+
+shared.WrenchEsp = {
+	Config = Config,
+	Unload = unload,
+	-- Run shared.WrenchEsp.Debug() in the executor to print the silent aim counters.
+	Report = silentReport,
+	Debug = function()
+		local state = shared.WrenchEspSilent
+		print(("[ESP] hook %s | on %s | SHOOT %d redirected %d | tooWide %d | noTarget %d | last turn %.1f deg | hits by turn: %s"):format(
+			tostring(state and state.Installed), tostring(Config.SilentAim),
+			silentStats.shoots, silentStats.shootsRedirected, silentStats.tooWide, silentStats.noTarget,
+			silentStats.lastAngle, silentBucketText()
+		))
+		print(("[ESP] cars: %d shots started past a car | last non-car blocker: %s"):format(
+			silentStats.carShifts or 0, tostring(silentStats.lastBlocker)
+		))
+	end,
+}
