@@ -52,7 +52,7 @@ local Config = {
 
 	-- Silent aim: shots that pass near an enemy are redirected to his Head; the camera does not move.
 	SilentAim = true,
-	SilentAimPart = "Body", -- "Head" or "Body" (UpperTorso / Torso / HumanoidRootPart): the part shots are redirected to
+	SilentAimPart = "Head", -- "Head" or "Body" (UpperTorso / Torso / HumanoidRootPart): the part shots are redirected to
 	SilentAimRemote = "RobRushWeapons.Combat", -- path (end) of the remote that carries the shot: FireServer("shoot", origin, ..., { direction = ... })
 	SilentAimMaxAngle = 180, -- degrees: no practical cap, the FOV circle is the only limit (no panel option)
 	SilentAimAutoAngle = false, -- when true, cap SilentAimMaxAngle to what the health-based statistics suggest (off: they can be wrong and block every shot)
@@ -68,7 +68,7 @@ local Config = {
 	SilentAimLead = 1.0, -- seconds of target movement to lead = ping x this (0 = off). UNCALIBRATED: shared.WrenchEsp.Config.SilentAimLead = 1 to try more
 	FreeCam = false, -- detach the camera: look and fly around while the character stays put
 	FreeCamSpeed = 60, -- studs per second (mouse wheel changes it while Free cam is on)
-	SilentAimSkipPolice = true, -- when we are Police (RRRole), never redirect to another Police
+	SilentAimSkipPolice = true, -- role rule (aimbot + silent aim): as Police, only Criminals are targeted; as Criminal, everyone
 	SilentAimFriendAttributes = { "RRParty", "RRClan" }, -- same value on both players = friendly
 
 
@@ -845,15 +845,16 @@ end
 local function silentFriendly(player)
 	for _, name in ipairs(Config.SilentAimFriendAttributes) do
 		local mine = localPlayer.GetAttribute(localPlayer, name)
-		if mine ~= nil and mine == player.GetAttribute(player, name) then
+		-- an empty party / clan ("" or 0) is not a shared one
+		if mine ~= nil and mine ~= "" and mine ~= 0 and mine == player.GetAttribute(player, name) then
 			return true
 		end
 	end
-	if Config.SilentAimSkipPolice
-		and localPlayer.GetAttribute(localPlayer, "RRRole") == "Police"
-		and player.GetAttribute(player, "RRRole") == "Police" then
-		return true
+	if Config.SilentAimSkipPolice and localPlayer.GetAttribute(localPlayer, "RRRole") == "Police" then
+		-- as Police: lock Criminals only (other Police and Civilians are left alone)
+		return player.GetAttribute(player, "RRRole") ~= "Criminal"
 	end
+	-- as Criminal (or Civilian): everyone outside your party / clan can be targeted
 	return false
 end
 
