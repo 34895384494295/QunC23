@@ -61,7 +61,7 @@ local Config = {
 	SilentAimCameraRays = true, -- also redirect the rays a weapon script gets from Camera:ScreenPointToRay / ViewportPointToRay
 	SilentAimFixedCenter = true, -- the FOV circle stays at the screen centre; false: it follows the mouse cursor
 	SilentAimFov = 500, -- pixels around the cursor: an enemy's head must be inside this circle
-	SilentAimShowCircle = false, -- draw that circle around the cursor while Silent aim is on
+	SilentAimShowCircle = true, -- draw that circle around the cursor while Silent aim is on
 	SilentAimMaxDistance = 5000, -- studs
 	SilentAimThroughCars = true, -- a car on the line: the shot starts just past it, so the server's ray does not hit the car
 	SilentAimShiftMax = 4, -- studs: the most a shot's start may be moved past a car/wall. UNKNOWN server tolerance: a refunded round means it is too much (try 2, 4, 8, 15)
@@ -69,6 +69,10 @@ local Config = {
 	FreeCam = false, -- detach the camera: look and fly around while the character stays put
 	FreeCamSpeed = 60, -- studs per second (mouse wheel changes it while Free cam is on)
 	SilentAimSkipPolice = true, -- role rule (aimbot + silent aim): as Police, only Criminals are targeted; as Criminal, everyone
+	SilentAimSkipKnocked = true, -- never shoot at a player who is knocked out (KO) on the ground
+	-- How the game marks a KO player is not confirmed: RRGround was seen changing on a player in your console,
+	-- the others are guesses. Any of these attributes set (true, a number above 0, a non-empty text) = KO.
+	KnockedAttributes = { "RRGround", "RRDowned", "RRKnocked", "RRKO", "Downed", "Knocked" },
 	SilentAimFriendAttributes = { "RRParty", "RRClan" }, -- same value on both players = friendly
 
 
@@ -842,6 +846,28 @@ local function silentLog(text)
 	end
 end
 
+-- KO check (dot-calls only: runs inside the hook). Attributes first, then a body lying without control.
+local function silentIsKnocked(player, character, humanoid)
+	for _, name in ipairs(Config.KnockedAttributes) do
+		for _, value in ipairs({ player.GetAttribute(player, name), character and character.GetAttribute(character, name) }) do
+			if value == true or (type(value) == "number" and value > 0) or (type(value) == "string" and value ~= "" and value ~= "0") then
+				return true
+			end
+		end
+	end
+	if humanoid then
+		local state = humanoid.GetState(humanoid)
+		if state == Enum.HumanoidStateType.Physics or state == Enum.HumanoidStateType.FallingDown
+			or state == Enum.HumanoidStateType.Ragdoll then
+			return true
+		end
+		if humanoid.PlatformStand and not humanoid.SeatPart then
+			return true
+		end
+	end
+	return false
+end
+
 local function silentFriendly(player)
 	for _, name in ipairs(Config.SilentAimFriendAttributes) do
 		local mine = localPlayer.GetAttribute(localPlayer, name)
@@ -999,6 +1025,9 @@ local function silentTarget(camera, origin, forcePart)
 			end
 		end
 		if not (humanoid and head) or humanoid.Health <= 0 then
+			continue
+		end
+		if Config.SilentAimSkipKnocked and silentIsKnocked(player, character, humanoid) then
 			continue
 		end
 		if (head.Position - origin).Magnitude > Config.SilentAimMaxDistance then
@@ -1586,6 +1615,10 @@ local function aimbotStillValid(camera, head)
 	end
 	local humanoid = head.Parent:FindFirstChildOfClass("Humanoid")
 	if not humanoid or humanoid.Health <= 0 then
+		return false
+	end
+	local owner = Players:GetPlayerFromCharacter(head.Parent)
+	if Config.SilentAimSkipKnocked and owner and silentIsKnocked(owner, head.Parent, humanoid) then
 		return false
 	end
 	local origin = camera.CFrame.Position
