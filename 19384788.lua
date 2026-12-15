@@ -2517,7 +2517,12 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function()
 	if circle.Visible and camera then
 		local center = Config.SilentAimFixedCenter and camera.ViewportSize / 2 or UserInputService:GetMouseLocation()
 		circle.Position = UDim2.fromOffset(center.X, center.Y)
-		circle.Size = UDim2.fromOffset(Config.SilentAimFov * 2, Config.SilentAimFov * 2)
+		-- A FOV wider than the screen would be drawn off-screen (invisible): it is drawn at the largest size
+		-- that fits, in yellow, meaning "the real zone is bigger than this, it covers the whole screen".
+		local fits = math.min(camera.ViewportSize.X, camera.ViewportSize.Y) / 2 - 4
+		local radius = math.min(Config.SilentAimFov, fits)
+		circleStroke.Color = Config.SilentAimFov > fits and Color3.fromRGB(255, 220, 60) or Color3.fromRGB(255, 255, 255)
+		circle.Size = UDim2.fromOffset(radius * 2, radius * 2)
 	end
 end))
 
@@ -3064,7 +3069,7 @@ addToggle(2, "Inventory", "ShowInventory")
 addTab("Combat")
 addToggle(1, "Aimbot", "Aimbot")
 addToggle(2, "Silent aim", "SilentAim")
-addNumberBox(3, "Silent aim FOV", "SilentAimFov")
+addToggle(3, "Silent aim FOV", "SilentAimShowCircle", "SilentAimFov")
 addToggle(4, "No recoil + spread", "NoRecoil")
 addToggle(5, "Instant reload", "InstantReload")
 addToggle(6, "Rapid fire", "RapidFire", "RapidFireMultiplier")
