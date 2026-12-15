@@ -76,8 +76,8 @@ local Config = {
 	MuteWeaponSounds = true, -- on by default: weapon sounds are silenced as soon as the script runs
 	RapidFire = true, -- shortens the delay between shots (you still click)
 	RapidFireMultiplier = 1.1, -- 1.2 = 20 % faster; fixed unless RapidFireAuto is on
-	RapidFireAuto = false, -- true: raises/lowers the multiplier by watching for refunded rounds
-	RapidFireAutoMax = 6,
+	RapidFireAuto = true, -- watches for refunded rounds: slows down at once on a refund, speeds up slowly when clean
+	RapidFireAutoMax = 1.5, -- the auto mode never goes faster than this
 	InstantReload = false, -- reload time and reload animation shortened to almost nothing
 	InstantReloadTime = 0.1, -- seconds the reload is shortened to
 	InstantReloadSafe = true, -- never below the weapon's minCast (the reload time the server seems to enforce), so the magazine and the animation stay in sync
@@ -2075,22 +2075,24 @@ end))
 local tune = { shots = 0, refunds = 0, ceiling = nil }
 local lastMag = {}
 
-local function tuneEvaluate()
+-- "Every shot counts" mode: a refunded round means the server refused that shot (no damage), so the
+-- multiplier drops at once (-8 %) and that speed is remembered as the ceiling; after 20 shots in a row
+-- without a refund it rises by 4 %, but stays under the ceiling found. 1.0 = the weapon's normal rate.
+local function tuneSlowDown()
 	local m = Config.RapidFireMultiplier
-	local note
-	if tune.refunds >= 2 then
-		tune.ceiling = m
-		m = math.max(m * 0.88, 1.02)
-		note = "refunds, slowing down"
-	elseif tune.ceiling and m * 1.12 >= tune.ceiling then
-		note = "at the limit found, keeping it"
-	else
-		m = math.min(m * 1.12, Config.RapidFireAutoMax)
-		note = "no refunds, speeding up"
+	tune.ceiling = math.min(tune.ceiling or m, m)
+	Config.RapidFireMultiplier = math.max(m * 0.92, 1.0)
+	tune.shots = 0
+end
+
+local function tuneSpeedUp()
+	local m = Config.RapidFireMultiplier
+	local limit = Config.RapidFireAutoMax
+	if tune.ceiling then
+		limit = math.min(limit, tune.ceiling * 0.97)
 	end
-	quietLog(("[ESP] rapid fire auto: %d shots, %d refunds -> %s, now x%.2f"):format(tune.shots, tune.refunds, note, m))
-	Config.RapidFireMultiplier = m
-	tune.shots, tune.refunds = 0, 0
+	Config.RapidFireMultiplier = math.max(math.min(m * 1.04, limit), 1.0)
+	tune.shots = 0
 end
 
 table.insert(globalConnections, localPlayer.AttributeChanged:Connect(function(name)
@@ -2109,11 +2111,11 @@ table.insert(globalConnections, localPlayer.AttributeChanged:Connect(function(na
 	local delta = value - previous
 	if delta < 0 and delta >= -2 then
 		tune.shots += -delta
+		if tune.shots >= 20 then
+			tuneSpeedUp()
+		end
 	elseif delta > 0 and delta <= 2 then
-		tune.refunds += delta
-	end
-	if tune.shots >= 24 then
-		tuneEvaluate()
+		tuneSlowDown() -- a refunded round: that shot did no damage
 	end
 end))
 
