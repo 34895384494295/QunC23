@@ -3556,17 +3556,18 @@ do
 
 	-- Ré-applique chaque image la position / taille choisies : le bouton de saut officiel de Roblox est replacé par le
 	-- script de contrôles de Roblox (changement d'écran, réapparition...), ce qui annulait le déplacement.
-	RunService:BindToRenderStep("WrenchHudPin", Enum.RenderPriority.Last.Value, function()
+	local function pinStep()
+		if drag then return end -- pendant un glissement, seul le doigt décide
 		for obj, state in pairs(saved) do
 			if obj.Parent then
 				if state.wantPos and obj.Position ~= state.wantPos then obj.Position = state.wantPos end
 				if state.wantSize and obj.Size ~= state.wantSize then obj.Size = state.wantSize end
 			end
 		end
-	end)
-	table.insert(globalConnections, { Disconnect = function()
-		pcall(function() RunService:UnbindFromRenderStep("WrenchHudPin") end)
-	end })
+	end
+	-- pas de BindToRenderStep (un nom déjà pris ferait planter tout le script) : deux connexions protégées
+	table.insert(globalConnections, RunService.RenderStepped:Connect(function() pcall(pinStep) end))
+	table.insert(globalConnections, RunService.Heartbeat:Connect(function() pcall(pinStep) end))
 
 	addButton(1, "Modifier les touches du jeu", function()
 		if not UserInputService.TouchEnabled then return false end
