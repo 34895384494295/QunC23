@@ -3304,6 +3304,7 @@ addTab("Mobile HUD")
 ;(function()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	local saved = setmetatable({}, { __mode = "k" })
+	local layoutSaved = {} -- chemin du bouton -> réglage courant (tenu à jour en direct, écrit dans le fichier par "Terminer")
 	local lockedPaths = {} -- boutons verrouillés (bouton "Verrouiller") : jamais modifiables, sauvegardés dans Mulba_hud.json
 	local function pathOf(obj)
 		local full = obj:GetFullName()
@@ -3390,12 +3391,44 @@ addTab("Mobile HUD")
 		table.insert(toolbarItems, b)
 	end
 
+	-- Bouton à flèche verte (petit bouton avec une image ou un court texte vert) : il garde sa place d'origine, jamais modifiable.
+	-- C'est une détection par la couleur (le vrai nom du bouton n'est pas connu) ; "Verrouiller" sert pour les autres cas.
+	local autoCache = setmetatable({}, { __mode = "k" })
+	local function isGreen(c)
+		return c.G > 0.65 and c.G - c.R > 0.2 and c.G - c.B > 0.35
+	end
+	local function autoLocked(obj)
+		local cached = autoCache[obj]
+		if cached ~= nil then return cached end
+		if not obj:IsA("GuiButton") then return false end
+		local size = obj.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then return false end -- pas encore dessiné : on ne décide pas
+		local found = false
+		if size.X <= 110 and size.Y <= 110 then
+			local list = obj:GetDescendants()
+			table.insert(list, obj)
+			for _, d in ipairs(list) do
+				if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and isGreen(d.ImageColor3) then
+					found = true
+					break
+				end
+				if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" and #d.Text <= 2 and isGreen(d.TextColor3) then
+					found = true
+					break
+				end
+			end
+		end
+		autoCache[obj] = found
+		if found then print("[HUD] bouton à flèche verte verrouillé (place d'origine) : " .. pathOf(obj)) end
+		return found
+	end
+
 	local function isGameButton(obj)
 		local lowered = string.lower(obj.Name)
 		local movable = obj:IsA("GuiButton")
 			or (obj:IsA("GuiObject") and (string.find(lowered, "thumbstick", 1, true) or string.find(lowered, "jump", 1, true)))
 		if not movable or excluded[obj] or not obj:IsDescendantOf(playerGui) then return false end
-		if lockedPaths[pathOf(obj)] then
+		if lockedPaths[pathOf(obj)] or autoLocked(obj) then
 			excluded[obj] = true
 			return false
 		end
@@ -3410,29 +3443,53 @@ addTab("Mobile HUD")
 		return false
 	end
 
+	-- Valeurs d'origine (transparences) d'un élément, retenues une seule fois.
+	local function captureProps(state, item)
+		local props = state.props[item] or {}
+		state.props[item] = props
+		local function capture(key)
+			if props[key] == nil then props[key] = item[key] end
+		end
+		if item:IsA("GuiObject") then capture("BackgroundTransparency") end
+		if item:IsA("ImageLabel") or item:IsA("ImageButton") then capture("ImageTransparency") end
+		if item:IsA("TextLabel") or item:IsA("TextButton") or item:IsA("TextBox") then
+			capture("TextTransparency")
+			capture("TextStrokeTransparency")
+		end
+		if item:IsA("UIStroke") then capture("Transparency") end
+	end
+
 	local function remember(obj)
 		local state = saved[obj]
 		if not state then
 			state = { position = obj.Position, size = obj.Size, scale = 1, fade = 0, props = {} }
 			saved[obj] = state
 		end
-		local function rememberProps(item)
-			local props = state.props[item] or {}
-			state.props[item] = props
-			local function capture(key)
-				if props[key] == nil then props[key] = item[key] end
-			end
-			if item:IsA("GuiObject") then capture("BackgroundTransparency") end
-			if item:IsA("ImageLabel") or item:IsA("ImageButton") then capture("ImageTransparency") end
-			if item:IsA("TextLabel") or item:IsA("TextButton") or item:IsA("TextBox") then
-				capture("TextTransparency")
-				capture("TextStrokeTransparency")
-			end
-			if item:IsA("UIStroke") then capture("Transparency") end
-		end
-		rememberProps(obj)
-		for _, child in ipairs(obj:GetDescendants()) do rememberProps(child) end
+		captureProps(state, obj)
+		for _, child in ipairs(obj:GetDescendants()) do captureProps(state, child) end
 		return state
+	end
+
+	-- Tient à jour, en mémoire, le réglage d'un bouton (position, taille, transparence). Si le jeu détruit puis recrée le
+	-- bouton (ex. changement d'arme), le réglage est ré-appliqué au nouveau.
+	local function record(obj)
+		local state = saved[obj]
+		if not state then return end
+		local path = pathOf(obj)
+		if state.wantPos or state.wantSize or state.fade > 0 then
+			local rec = { fade = state.fade, scale = state.scale }
+			if state.wantPos then
+				local v = state.wantPos
+				rec.pos = { v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset }
+			end
+			if state.wantSize then
+				local v = state.wantSize
+				rec.size = { v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset }
+			end
+			layoutSaved[path] = rec
+		else
+			layoutSaved[path] = nil
+		end
 	end
 
 	local function managed(obj)
@@ -3466,13 +3523,13 @@ addTab("Mobile HUD")
 		local state = remember(selected)
 		state.fade = math.clamp(state.fade + amount, 0, 0.9)
 		applyFade(state)
+		record(selected)
 		showStatus()
 	end
 
 	-- Sauvegarde permanente : chemin du bouton (depuis PlayerGui) -> position, taille, transparence, écrite dans Mulba_hud.json
 	-- à chaque clic sur "Terminer", relue et ré-appliquée à chaque démarrage et quand le bouton réapparaît (réapparition du perso...).
 	local HUD_FILE = "Mulba_hud.json"
-	local layoutSaved = {}
 	local function loadLayout()
 		if not (readfile and isfile and isfile(HUD_FILE)) then return end
 		local ok, data = pcall(function() return game:GetService("HttpService"):JSONDecode(readfile(HUD_FILE)) end)
@@ -3486,19 +3543,8 @@ addTab("Mobile HUD")
 	end
 	local function saveLayout()
 		layoutSaved.__locked = lockedPaths
-		for obj, state in pairs(saved) do
-			if obj.Parent and (state.wantPos or state.wantSize or state.fade > 0) then
-				local rec = { fade = state.fade, scale = state.scale }
-				if state.wantPos then
-					local v = state.wantPos
-					rec.pos = { v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset }
-				end
-				if state.wantSize then
-					local v = state.wantSize
-					rec.size = { v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset }
-				end
-				layoutSaved[pathOf(obj)] = rec
-			end
+		for obj in pairs(saved) do
+			if obj.Parent then record(obj) end
 		end
 		if not (writefile and typeof(writefile) == "function") then
 			print("[HUD] writefile indisponible : la disposition ne sera pas gardée après redémarrage")
@@ -3510,7 +3556,7 @@ addTab("Mobile HUD")
 	end
 	local function applyLayout(obj)
 		local rec = layoutSaved[pathOf(obj)]
-		if not rec or not obj.Parent or excluded[obj] or lockedPaths[pathOf(obj)] then return end
+		if not rec or not obj.Parent or excluded[obj] or lockedPaths[pathOf(obj)] or autoLocked(obj) then return end
 		local state = remember(obj)
 		if type(rec.size) == "table" and #rec.size == 4 then
 			state.wantSize = UDim2.new(rec.size[1], rec.size[2], rec.size[3], rec.size[4])
@@ -3576,6 +3622,7 @@ addTab("Mobile HUD")
 			selected.Position = newPos
 			state.wantPos = newPos
 		end
+		record(selected)
 		status.Text = selected.Name .. " | Taille x" .. string.format("%.2f", state.scale)
 	end
 
@@ -3625,7 +3672,7 @@ addTab("Mobile HUD")
 			showStatus()
 			if managed(obj) then return end
 			local p = obj.Parent
-			local parentSize = p:IsA("GuiObject") and p.AbsoluteSize or layer.AbsoluteSize
+			local parentSize = p:IsA("GuiBase2d") and p.AbsoluteSize or layer.AbsoluteSize
 			if parentSize.X <= 0 or parentSize.Y <= 0 then return end
 			drag = { input = input, obj = obj, start = input.Position, pos = obj.Position,
 				abs = obj.AbsolutePosition - layer.AbsolutePosition, size = obj.AbsoluteSize, parentSize = parentSize }
@@ -3675,7 +3722,10 @@ addTab("Mobile HUD")
 		if state then state.wantPos = newPos end
 	end))
 	table.insert(globalConnections, UserInputService.InputEnded:Connect(function(input)
-		if drag and input == drag.input then drag = nil end
+		if drag and input == drag.input then
+			pcall(record, drag.obj)
+			drag = nil
+		end
 	end))
 
 	-- Ré-applique chaque image la position / taille choisies : le bouton de saut officiel de Roblox est replacé par le
@@ -3706,7 +3756,19 @@ addTab("Mobile HUD")
 		if drag then return end -- pendant un glissement, seul le doigt décide
 		local now = os.clock()
 		for obj, state in pairs(saved) do
-			if obj.Parent then
+			if not obj.Parent then
+				saved[obj] = nil -- détruit par le jeu : son réglage reste dans layoutSaved et sera ré-appliqué au nouveau bouton
+			else
+				-- éléments apparus dans le bouton depuis (icône d'arme recréée...) : leur transparence d'origine est retenue aussi
+				if state.fade and state.fade > 0 and now - (state.scanAt or 0) > 0.2 then
+					state.scanAt = now
+					for _, d in ipairs(obj:GetDescendants()) do
+						if state.props[d] == nil then captureProps(state, d) end
+					end
+					for item in pairs(state.props) do
+						if not item.Parent and item ~= obj then state.props[item] = nil end
+					end
+				end
 				local fixed = false
 				if state.wantPos and obj.Position ~= state.wantPos then obj.Position = state.wantPos fixed = true end
 				if state.wantSize and obj.Size ~= state.wantSize then obj.Size = state.wantSize fixed = true end
