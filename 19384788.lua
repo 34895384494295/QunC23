@@ -3299,7 +3299,9 @@ addChoice(3, "Car color", "CarColor", { "Off", "Red", "Blue", "Green", "Yellow",
 -- Mobile HUD editor: changes only the local appearance/position of existing game GUI buttons.
 -- No input simulation, game remotes, or changes to button actions.
 addTab("Mobile HUD")
-do
+-- Fonction (et non simple "do") : ses variables locales ont leur propre limite de 200 ; dans le bloc principal elles dépassaient
+-- la limite du fichier ("Out of local registers") et le script ne se lançait plus.
+;(function()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	local saved = setmetatable({}, { __mode = "k" })
 	local handles = {}
@@ -3705,7 +3707,7 @@ do
 		restoreAll()
 		overlay:Destroy()
 	end })
-end
+end)()
 
 addTab("Config")
 addButton(0, "Copy shot report", function()
