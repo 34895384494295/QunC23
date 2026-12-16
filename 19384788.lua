@@ -3304,6 +3304,13 @@ addTab("Mobile HUD")
 ;(function()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	local saved = setmetatable({}, { __mode = "k" })
+	local lockedPaths = {} -- boutons verrouillés (bouton "Verrouiller") : jamais modifiables, sauvegardés dans Mulba_hud.json
+	local function pathOf(obj)
+		local full = obj:GetFullName()
+		local base = playerGui:GetFullName() .. "."
+		if string.sub(full, 1, #base) == base then return string.sub(full, #base + 1) end
+		return full
+	end
 	local excluded = setmetatable({}, { __mode = "k" }) -- éléments que le jeu repositionne lui-même : on n'y touche plus du tout
 	local handles = {}
 	local selected, drag, editing = nil, nil, false
@@ -3388,6 +3395,10 @@ addTab("Mobile HUD")
 		local movable = obj:IsA("GuiButton")
 			or (obj:IsA("GuiObject") and (string.find(lowered, "thumbstick", 1, true) or string.find(lowered, "jump", 1, true)))
 		if not movable or excluded[obj] or not obj:IsDescendantOf(playerGui) then return false end
+		if lockedPaths[pathOf(obj)] then
+			excluded[obj] = true
+			return false
+		end
 		if obj.AbsoluteSize.X < 8 or obj.AbsoluteSize.Y < 8 then return false end
 		local p = obj
 		while p and p ~= playerGui do
@@ -3462,18 +3473,19 @@ addTab("Mobile HUD")
 	-- à chaque clic sur "Terminer", relue et ré-appliquée à chaque démarrage et quand le bouton réapparaît (réapparition du perso...).
 	local HUD_FILE = "Mulba_hud.json"
 	local layoutSaved = {}
-	local function pathOf(obj)
-		local full = obj:GetFullName()
-		local base = playerGui:GetFullName() .. "."
-		if string.sub(full, 1, #base) == base then return string.sub(full, #base + 1) end
-		return full
-	end
 	local function loadLayout()
 		if not (readfile and isfile and isfile(HUD_FILE)) then return end
 		local ok, data = pcall(function() return game:GetService("HttpService"):JSONDecode(readfile(HUD_FILE)) end)
-		if ok and type(data) == "table" then layoutSaved = data end
+		if ok and type(data) == "table" then
+			layoutSaved = data
+			if type(data.__locked) == "table" then
+				for path, on in pairs(data.__locked) do lockedPaths[path] = on end
+			end
+			layoutSaved.__locked = lockedPaths
+		end
 	end
 	local function saveLayout()
+		layoutSaved.__locked = lockedPaths
 		for obj, state in pairs(saved) do
 			if obj.Parent and (state.wantPos or state.wantSize or state.fade > 0) then
 				local rec = { fade = state.fade, scale = state.scale }
@@ -3498,7 +3510,7 @@ addTab("Mobile HUD")
 	end
 	local function applyLayout(obj)
 		local rec = layoutSaved[pathOf(obj)]
-		if not rec or not obj.Parent or excluded[obj] then return end
+		if not rec or not obj.Parent or excluded[obj] or lockedPaths[pathOf(obj)] then return end
 		local state = remember(obj)
 		if type(rec.size) == "table" and #rec.size == 4 then
 			state.wantSize = UDim2.new(rec.size[1], rec.size[2], rec.size[3], rec.size[4])
@@ -3578,6 +3590,18 @@ addTab("Mobile HUD")
 	control("Desel.", 2, 1, function() selected = nil; showStatus() end)
 	control("Plus petit", 0, 2, function() resize(0.9) end)
 	control("Plus grand", 1, 2, function() resize(1.1) end)
+	control("Verrouiller", 2, 2, function()
+		local obj = selected
+		if not obj or not obj.Parent then status.Text = "Choisis d'abord un bouton" return end
+		local path = pathOf(obj)
+		restore(obj) -- retour à la place / taille / transparence d'origine
+		lockedPaths[path] = true
+		excluded[obj] = true
+		if handles[obj] then handles[obj]:Destroy(); handles[obj] = nil end
+		selected = nil
+		print("[HUD] verrouillé : " .. path)
+		status.Text = "Verrouillé : " .. obj.Name
+	end)
 
 	local function createHandle(obj)
 		local h = Instance.new("TextButton")
@@ -3686,6 +3710,17 @@ addTab("Mobile HUD")
 				local fixed = false
 				if state.wantPos and obj.Position ~= state.wantPos then obj.Position = state.wantPos fixed = true end
 				if state.wantSize and obj.Size ~= state.wantSize then obj.Size = state.wantSize fixed = true end
+				-- la transparence choisie est ré-imposée aussi : le jeu la remet à zéro quand on appuie sur le bouton
+				if state.fade and state.fade > 0 then
+					for item, props in pairs(state.props) do
+						if item.Parent then
+							for key, original in pairs(props) do
+								local wanted = original + (1 - original) * state.fade
+								if item[key] ~= wanted then item[key] = wanted end
+							end
+						end
+					end
+				end
 				if fixed then
 					if now - (state.window or 0) > 1 then state.window, state.fixes = now, 0 end
 					state.fixes = (state.fixes or 0) + 1
@@ -3728,7 +3763,13 @@ addTab("Mobile HUD")
 		scan()
 		return true
 	end)
-	addButton(2, "Reset des touches du jeu", function() restoreAll(); saveLayout(); return true end)
+	addButton(2, "Reset des touches du jeu", function()
+		restoreAll()
+		table.clear(lockedPaths)
+		table.clear(excluded)
+		saveLayout()
+		return true
+	end)
 	local note = makeText(rowParent, "Mobile : selectionne puis glisse les boutons du jeu.", 11, Theme.Muted)
 	note.Size = UDim2.new(1, 0, 0, 28)
 	note.TextWrapped = true
