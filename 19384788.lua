@@ -3333,9 +3333,36 @@ do
 
 	local status = makeText(toolbar, "Touche un bouton du jeu", 12, Theme.Text, Enum.Font.GothamBold)
 	status.Position = UDim2.fromOffset(8, 3)
-	status.Size = UDim2.new(1, -16, 0, 20)
+	status.Size = UDim2.new(1, -44, 0, 20)
 	status.TextTruncate = Enum.TextTruncate.AtEnd
 	status.ZIndex = 21
+	local toolbarItems = { status } -- tout ce qui se cache quand la barre est réduite
+
+	-- Petit bouton pour réduire / rouvrir la barre d'outils (elle cachait l'écran).
+	local collapsed = false
+	local toggleBar = Instance.new("TextButton")
+	toggleBar.Size = UDim2.fromOffset(32, 20)
+	toggleBar.Position = UDim2.new(1, -36, 0, 3)
+	toggleBar.BackgroundColor3 = Theme.Row
+	toggleBar.TextColor3 = Theme.Text
+	toggleBar.Text = "-"
+	toggleBar.TextSize = 14
+	toggleBar.Font = Enum.Font.GothamBold
+	toggleBar.ZIndex = 23
+	toggleBar.Parent = toolbar
+	corner(toggleBar, 5)
+	toggleBar.Activated:Connect(function()
+		collapsed = not collapsed
+		for _, item in ipairs(toolbarItems) do item.Visible = not collapsed end
+		toggleBar.Text = collapsed and "+" or "-"
+		if collapsed then
+			limit.MaxSize = Vector2.new(60, 26)
+			toolbar.Size = UDim2.fromOffset(60, 26)
+		else
+			limit.MaxSize = Vector2.new(500, 115)
+			toolbar.Size = UDim2.new(0.96, 0, 0, 115)
+		end
+	end)
 
 	local function control(text, col, line, callback)
 		local b = Instance.new("TextButton")
@@ -3350,10 +3377,14 @@ do
 		b.Parent = toolbar
 		corner(b, 5)
 		b.Activated:Connect(callback)
+		table.insert(toolbarItems, b)
 	end
 
 	local function isGameButton(obj)
-		if not obj:IsA("GuiButton") or not obj:IsDescendantOf(playerGui) then return false end
+		local lowered = string.lower(obj.Name)
+		local movable = obj:IsA("GuiButton")
+			or (obj:IsA("GuiObject") and (string.find(lowered, "thumbstick", 1, true) or string.find(lowered, "jump", 1, true)))
+		if not movable or not obj:IsDescendantOf(playerGui) then return false end
 		if obj.AbsoluteSize.X < 8 or obj.AbsoluteSize.Y < 8 then return false end
 		local p = obj
 		while p and p ~= playerGui do
@@ -3406,10 +3437,7 @@ do
 			.. (managed(selected) and " | Position verrouillee" or "")
 	end
 
-	local function fade(amount)
-		if not selected or not selected.Parent then return end
-		local state = remember(selected)
-		state.fade = math.clamp(state.fade + amount, 0, 0.9)
+	local function applyFade(state)
 		for item, props in pairs(state.props) do
 			if item.Parent then
 				for key, original in pairs(props) do
@@ -3417,7 +3445,71 @@ do
 				end
 			end
 		end
+	end
+
+	local function fade(amount)
+		if not selected or not selected.Parent then return end
+		local state = remember(selected)
+		state.fade = math.clamp(state.fade + amount, 0, 0.9)
+		applyFade(state)
 		showStatus()
+	end
+
+	-- Sauvegarde permanente : chemin du bouton (depuis PlayerGui) -> position, taille, transparence, écrite dans Mulba_hud.json
+	-- à chaque clic sur "Terminer", relue et ré-appliquée à chaque démarrage et quand le bouton réapparaît (réapparition du perso...).
+	local HUD_FILE = "Mulba_hud.json"
+	local layoutSaved = {}
+	local function pathOf(obj)
+		local full = obj:GetFullName()
+		local base = playerGui:GetFullName() .. "."
+		if string.sub(full, 1, #base) == base then return string.sub(full, #base + 1) end
+		return full
+	end
+	local function loadLayout()
+		if not (readfile and isfile and isfile(HUD_FILE)) then return end
+		local ok, data = pcall(function() return game:GetService("HttpService"):JSONDecode(readfile(HUD_FILE)) end)
+		if ok and type(data) == "table" then layoutSaved = data end
+	end
+	local function saveLayout()
+		for obj, state in pairs(saved) do
+			if obj.Parent and (state.wantPos or state.wantSize or state.fade > 0) then
+				local rec = { fade = state.fade, scale = state.scale }
+				if state.wantPos then
+					local v = state.wantPos
+					rec.pos = { v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset }
+				end
+				if state.wantSize then
+					local v = state.wantSize
+					rec.size = { v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset }
+				end
+				layoutSaved[pathOf(obj)] = rec
+			end
+		end
+		if not (writefile and typeof(writefile) == "function") then
+			print("[HUD] writefile indisponible : la disposition ne sera pas gardée après redémarrage")
+			return false
+		end
+		local ok, err = pcall(function() writefile(HUD_FILE, game:GetService("HttpService"):JSONEncode(layoutSaved)) end)
+		print(ok and "[HUD] disposition sauvegardée" or ("[HUD] échec de sauvegarde : " .. tostring(err)))
+		return ok
+	end
+	local function applyLayout(obj)
+		local rec = layoutSaved[pathOf(obj)]
+		if not rec or not obj.Parent then return end
+		local state = remember(obj)
+		if type(rec.size) == "table" and #rec.size == 4 then
+			state.wantSize = UDim2.new(rec.size[1], rec.size[2], rec.size[3], rec.size[4])
+			state.scale = tonumber(rec.scale) or 1
+			obj.Size = state.wantSize
+		end
+		if type(rec.pos) == "table" and #rec.pos == 4 and not managed(obj) then
+			state.wantPos = UDim2.new(rec.pos[1], rec.pos[2], rec.pos[3], rec.pos[4])
+			obj.Position = state.wantPos
+		end
+		if tonumber(rec.fade) and rec.fade > 0 then
+			state.fade = math.clamp(rec.fade, 0, 0.9)
+			applyFade(state)
+		end
 	end
 
 	local function restore(obj)
@@ -3433,6 +3525,7 @@ do
 				for key, original in pairs(props) do item[key] = original end
 			end
 		end
+		layoutSaved[pathOf(obj)] = nil
 		saved[obj] = nil
 	end
 
@@ -3473,7 +3566,10 @@ do
 
 	control("Moins transparent", 0, 0, function() fade(-0.1) end)
 	control("Plus transparent", 1, 0, function() fade(0.1) end)
-	control("Terminer", 2, 0, closeEditor)
+	control("Terminer", 2, 0, function()
+		saveLayout()
+		closeEditor()
+	end)
 	control("Reset touche", 0, 1, function() if selected then restore(selected); showStatus() end end)
 	control("Reset tout", 1, 1, function() restoreAll(); showStatus() end)
 	control("Desel.", 2, 1, function() selected = nil; showStatus() end)
@@ -3569,6 +3665,27 @@ do
 	table.insert(globalConnections, RunService.RenderStepped:Connect(function() pcall(pinStep) end))
 	table.insert(globalConnections, RunService.Heartbeat:Connect(function() pcall(pinStep) end))
 
+	loadLayout()
+	local function applyAll()
+		for _, d in ipairs(playerGui:GetDescendants()) do
+			if d:IsA("GuiObject") and layoutSaved[pathOf(d)] then pcall(applyLayout, d) end
+		end
+	end
+	-- l'interface du jeu se charge peu à peu : on ré-applique au démarrage, puis quand un élément apparaît
+	task.spawn(function()
+		for _, wait in ipairs({ 0.5, 2, 5, 10 }) do
+			task.wait(wait)
+			pcall(applyAll)
+		end
+	end)
+	table.insert(globalConnections, playerGui.DescendantAdded:Connect(function(d)
+		if d:IsA("GuiObject") then
+			task.delay(0.2, function()
+				if d.Parent and layoutSaved[pathOf(d)] and not saved[d] then pcall(applyLayout, d) end
+			end)
+		end
+	end))
+
 	addButton(1, "Modifier les touches du jeu", function()
 		if not UserInputService.TouchEnabled then return false end
 		editing = true
@@ -3578,7 +3695,7 @@ do
 		scan()
 		return true
 	end)
-	addButton(2, "Reset des touches du jeu", function() restoreAll(); return true end)
+	addButton(2, "Reset des touches du jeu", function() restoreAll(); saveLayout(); return true end)
 	local note = makeText(rowParent, "Mobile : selectionne puis glisse les boutons du jeu.", 11, Theme.Muted)
 	note.Size = UDim2.new(1, 0, 0, 28)
 	note.TextWrapped = true
