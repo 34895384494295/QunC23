@@ -3322,13 +3322,13 @@ do
 	local toolbar = Instance.new("Frame")
 	toolbar.AnchorPoint = Vector2.new(0.5, 0)
 	toolbar.Position = UDim2.new(0.5, 0, 0, 48)
-	toolbar.Size = UDim2.new(0.96, 0, 0, 86)
+	toolbar.Size = UDim2.new(0.96, 0, 0, 115)
 	toolbar.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
 	toolbar.ZIndex = 20
 	toolbar.Parent = layer
 	corner(toolbar, 8)
 	local limit = Instance.new("UISizeConstraint")
-	limit.MaxSize = Vector2.new(500, 86)
+	limit.MaxSize = Vector2.new(500, 115)
 	limit.Parent = toolbar
 
 	local status = makeText(toolbar, "Touche un bouton du jeu", 12, Theme.Text, Enum.Font.GothamBold)
@@ -3368,7 +3368,7 @@ do
 	local function remember(obj)
 		local state = saved[obj]
 		if not state then
-			state = { position = obj.Position, fade = 0, props = {} }
+			state = { position = obj.Position, size = obj.Size, scale = 1, fade = 0, props = {} }
 			saved[obj] = state
 		end
 		local function rememberProps(item)
@@ -3423,7 +3423,11 @@ do
 	local function restore(obj)
 		local state = saved[obj]
 		if not state then return end
-		if obj.Parent then obj.Position = state.position end
+		state.wantPos, state.wantSize = nil, nil
+		if obj.Parent then
+			obj.Position = state.position
+			obj.Size = state.size
+		end
 		for item, props in pairs(state.props) do
 			if item.Parent then
 				for key, original in pairs(props) do item[key] = original end
@@ -3443,12 +3447,38 @@ do
 		if panel.Parent then panel.Visible = true end
 	end
 
+	-- Taille : le bouton garde son centre ; la valeur est ré-appliquée à chaque image (voir plus bas), donc le jeu / Roblox
+	-- ne peut pas la remettre à sa taille d'origine.
+	local function resize(factor)
+		if not selected or not selected.Parent then return end
+		local state = remember(selected)
+		state.scale = math.clamp(state.scale * factor, 0.4, 3)
+		local base = state.size
+		local before = selected.AbsoluteSize
+		local newSize = UDim2.new(base.X.Scale * state.scale, base.X.Offset * state.scale,
+			base.Y.Scale * state.scale, base.Y.Offset * state.scale)
+		selected.Size = newSize
+		state.wantSize = newSize
+		if not managed(selected) then
+			local after = selected.AbsoluteSize
+			local anchor = selected.AnchorPoint
+			local pos = selected.Position
+			local newPos = UDim2.new(pos.X.Scale, pos.X.Offset - (after.X - before.X) * (0.5 - anchor.X),
+				pos.Y.Scale, pos.Y.Offset - (after.Y - before.Y) * (0.5 - anchor.Y))
+			selected.Position = newPos
+			state.wantPos = newPos
+		end
+		status.Text = selected.Name .. " | Taille x" .. string.format("%.2f", state.scale)
+	end
+
 	control("Moins transparent", 0, 0, function() fade(-0.1) end)
 	control("Plus transparent", 1, 0, function() fade(0.1) end)
 	control("Terminer", 2, 0, closeEditor)
 	control("Reset touche", 0, 1, function() if selected then restore(selected); showStatus() end end)
 	control("Reset tout", 1, 1, function() restoreAll(); showStatus() end)
 	control("Desel.", 2, 1, function() selected = nil; showStatus() end)
+	control("Plus petit", 0, 2, function() resize(0.9) end)
+	control("Plus grand", 1, 2, function() resize(1.1) end)
 
 	local function createHandle(obj)
 		local h = Instance.new("TextButton")
@@ -3514,12 +3544,29 @@ do
 		local view = layer.AbsoluteSize
 		local x = math.clamp(d.abs.X + delta.X, 0, math.max(0, view.X - d.size.X)) - d.abs.X
 		local y = math.clamp(d.abs.Y + delta.Y, 0, math.max(0, view.Y - d.size.Y)) - d.abs.Y
-		d.obj.Position = UDim2.new(d.pos.X.Scale + x/d.parentSize.X, d.pos.X.Offset,
+		local newPos = UDim2.new(d.pos.X.Scale + x/d.parentSize.X, d.pos.X.Offset,
 			d.pos.Y.Scale + y/d.parentSize.Y, d.pos.Y.Offset)
+		d.obj.Position = newPos
+		local state = saved[d.obj]
+		if state then state.wantPos = newPos end
 	end))
 	table.insert(globalConnections, UserInputService.InputEnded:Connect(function(input)
 		if drag and input == drag.input then drag = nil end
 	end))
+
+	-- Ré-applique chaque image la position / taille choisies : le bouton de saut officiel de Roblox est replacé par le
+	-- script de contrôles de Roblox (changement d'écran, réapparition...), ce qui annulait le déplacement.
+	RunService:BindToRenderStep("WrenchHudPin", Enum.RenderPriority.Last.Value, function()
+		for obj, state in pairs(saved) do
+			if obj.Parent then
+				if state.wantPos and obj.Position ~= state.wantPos then obj.Position = state.wantPos end
+				if state.wantSize and obj.Size ~= state.wantSize then obj.Size = state.wantSize end
+			end
+		end
+	end)
+	table.insert(globalConnections, { Disconnect = function()
+		pcall(function() RunService:UnbindFromRenderStep("WrenchHudPin") end)
+	end })
 
 	addButton(1, "Modifier les touches du jeu", function()
 		if not UserInputService.TouchEnabled then return false end
