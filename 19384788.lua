@@ -19,7 +19,9 @@ local Config = {
 	FillTransparency = 0.85, -- lighter body fill: less of the screen covered on a phone
 	OutlineTransparency = 0,
 	ShowName = true,
-	ShowHealth = true,
+	ShowHealth = false, -- health bar removed from the ESP layout
+	ShowHealthPercent = true, -- health in % next to the name ("Pseudo 87%")
+	ShowCornerBox = true,
 	ShowDistance = true,
 	TextUpdateInterval = 0.1, -- seconds
 	TagTextSize = 9, -- pixels: size of the ESP name text (mobile size; was 11)
@@ -39,10 +41,10 @@ local Config = {
 		Civilian = Color3.fromRGB(60, 220, 90),
 	},
 	ShowWeapon = true, -- weapon icons (primary + secondary, from the RREq_weapon_0 / _1 attributes) under the distance
-	ShowInventory = false, -- small icons of what is in the player's bag (RRInv), to the right of the player
+	ShowInventory = true, -- inventory centred beneath the equipped weapon icons
 	InventoryMaxItems = 12, -- most different items drawn
-	ShowMoneyBag = true, -- a money bag next to the name of a CRIMINAL whose bag (RRInv attribute) is worth a lot
-	RichThreshold = 50000, -- value of the bag from which the bag shows (UNCALIBRATED: change it to taste)
+	ShowMoneyBag = true, -- banknote below the name of a CRIMINAL with cash or estimated bag value above the threshold
+	RichThreshold = 50000, -- minimum cash or estimated bag value to show the banknote
 	-- Prices are read from the game itself: ReplicatedStorage.RobRushCharacter.Loot -> ITEMS[id].value (seen in the
 	-- Mulba_items.lua output). ItemValues only overrides a price by hand: { watch_3 = 2000 }.
 	ItemValues = {},
@@ -110,6 +112,17 @@ local Config = {
 	SpeedMax = 500,
 }
 
+-- Device-specific ESP sizing, calculated once at startup.
+-- Touch-only devices use compact visuals; keyboard/mouse devices use larger visuals.
+-- The scale function is not serialized by the existing config system.
+do
+	local mobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled and not UserInputService.MouseEnabled
+	local scale = mobile and 0.9 or 1.5
+	Config.EspPixel = function(value)
+		return math.floor(value * scale + 0.5)
+	end
+end
+
 -- Re-running the script removes the previous instance first.
 local previous = shared.WrenchEsp
 if previous and type(previous.Unload) == "function" then
@@ -154,12 +167,22 @@ local unload -- assigned at the end
 local entries = {} -- [Player] = { Highlight, Gui, Label, Character, Humanoid, Root }
 local playerConnections = {} -- [Player] = { RBXScriptConnection }
 
+local cornerGui = Instance.new("ScreenGui")
+cornerGui.Name = "WrenchEspCorners"
+cornerGui.ResetOnSpawn = false
+cornerGui.IgnoreGuiInset = true
+cornerGui.DisplayOrder = 996
+cornerGui.Parent = rootParent
+
 local function clearVisuals(player)
 	local entry = entries[player]
 	if not entry then
 		return
 	end
 	entries[player] = nil
+	if entry.CornerBox then
+		entry.CornerBox:Destroy()
+	end
 	if entry.Highlight then
 		entry.Highlight:Destroy()
 	end
@@ -195,12 +218,27 @@ local function buildVisuals(player, character)
 	highlight.OutlineTransparency = Config.OutlineTransparency
 	highlight.Parent = container
 
-	-- Top tag: the player's name, small (readable on a phone), just over the head, then the money bag.
+	-- Corner box: eight short segments, no full rectangle or fill.
+	local cornerBox = Instance.new("Frame")
+	cornerBox.Name = "CornerBox"
+	cornerBox.BackgroundTransparency = 1
+	cornerBox.BorderSizePixel = 0
+	cornerBox.Visible = false
+	cornerBox.Parent = cornerGui
+	local cornerLines = {}
+	for index = 1, 8 do
+		local line = Instance.new("Frame")
+		line.BorderSizePixel = 0
+		line.Parent = cornerBox
+		cornerLines[index] = line
+	end
+
+	-- Top tag: name on the first row, banknote and amount on the second; no health bar.
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "EspTag"
 	gui.Adornee = head
 	gui.AlwaysOnTop = true
-	gui.Size = UDim2.fromOffset(200, 15)
+	gui.Size = UDim2.fromOffset(Config.EspPixel(200), Config.EspPixel(32))
 	gui.StudsOffset = Vector3.new(0, head.Size.Y / 2 + Config.TagHeight, 0)
 	gui.SizeOffset = Vector2.new(0, 0.5)
 	gui.ResetOnSpawn = false
@@ -208,52 +246,129 @@ local function buildVisuals(player, character)
 
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
-	label.Size = UDim2.new(1, 0, 1, -4)
+	label.Size = UDim2.fromOffset(0, Config.EspPixel(15))
+	label.AutomaticSize = Enum.AutomaticSize.X
+	label.LayoutOrder = 1
+	label.Visible = false
 	label.Font = Enum.Font.GothamBold
-	label.TextSize = Config.TagTextSize
+	label.TextSize = Config.EspPixel(Config.TagTextSize)
 	label.TextStrokeTransparency = 0.4
 	label.TextColor3 = Color3.new(1, 1, 1)
-	label.TextYAlignment = Enum.TextYAlignment.Bottom
+	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.Text = ""
 	label.Parent = gui
 
-	-- Thin health bar under the name (replaces the "100%" text: easier to read on a small screen).
-	local barBack = Instance.new("Frame")
-	barBack.AnchorPoint = Vector2.new(0.5, 1)
-	barBack.Position = UDim2.new(0.5, 0, 1, 0)
-	barBack.Size = UDim2.fromOffset(30, 2)
-	barBack.BackgroundColor3 = Color3.new(0, 0, 0)
-	barBack.BackgroundTransparency = 0.3
-	barBack.BorderSizePixel = 0
-	barBack.Parent = gui
-	local barFill = Instance.new("Frame")
-	barFill.Size = UDim2.fromScale(1, 1)
-	barFill.BackgroundColor3 = Color3.fromRGB(60, 220, 90)
-	barFill.BorderSizePixel = 0
-	barFill.Parent = barBack
+	local topLayout = Instance.new("UIListLayout")
+	topLayout.FillDirection = Enum.FillDirection.Vertical
+	topLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	topLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+	topLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	topLayout.Padding = UDim.new(0, 0)
+	topLayout.Parent = gui
 
-	-- Bottom tag: under the feet, the distance (and role / health), then the weapon icon below it.
-	local guiBottom = Instance.new("BillboardGui")
+	local moneyRow = Instance.new("Frame")
+	moneyRow.Name = "MoneyRow"
+	moneyRow.BackgroundTransparency = 1
+	moneyRow.Size = UDim2.new(1, 0, 0, Config.EspPixel(12))
+	moneyRow.LayoutOrder = 2
+	moneyRow.Visible = false
+	moneyRow.Parent = gui
+	local moneyLayout = Instance.new("UIListLayout")
+	moneyLayout.FillDirection = Enum.FillDirection.Horizontal
+	moneyLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	moneyLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	moneyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	moneyLayout.Padding = UDim.new(0, Config.EspPixel(3))
+	moneyLayout.Parent = moneyRow
+
+	local moneyIcon = Instance.new("Frame")
+	moneyIcon.Name = "BanknoteIcon"
+	moneyIcon.BackgroundTransparency = 1
+	moneyIcon.Size = UDim2.fromOffset(Config.EspPixel(16), Config.EspPixel(10))
+	moneyIcon.LayoutOrder = 1
+	moneyIcon.Visible = false
+	moneyIcon.Parent = moneyRow
+
+	-- Detailed illustrated banknote fallback while the game's cash sprite is unavailable.
+	local note = Instance.new("Frame")
+	note.BackgroundTransparency = 1
+	note.Size = UDim2.fromScale(1, 1)
+	note.Parent = moneyIcon
+	local function notePart(parent, x, y, w, h, color)
+		local part = Instance.new("Frame")
+		part.Position = UDim2.fromScale(x, y)
+		part.Size = UDim2.fromScale(w, h)
+		part.BackgroundColor3 = color
+		part.BorderSizePixel = 0
+		part.Parent = parent
+		return part
+	end
+	local dark = Color3.fromRGB(39, 78, 49)
+	local paper = Color3.fromRGB(186, 212, 157)
+	local rear = notePart(note, 0.06, 0.08, 0.89, 0.76, dark)
+	rear.Rotation = -9
+	local face = notePart(note, 0.02, 0.18, 0.96, 0.77, dark)
+	local inner = notePart(face, 0.06, 0.11, 0.88, 0.78, paper)
+	local gradient = Instance.new("UIGradient")
+	gradient.Color = ColorSequence.new(Color3.fromRGB(239, 248, 213), Color3.fromRGB(139, 185, 113))
+	gradient.Rotation = 90
+	gradient.Parent = inner
+	local seal = notePart(face, 0.36, 0.15, 0.28, 0.70, dark)
+	local oval = Instance.new("UICorner")
+	oval.CornerRadius = UDim.new(0.5, 0)
+	oval.Parent = seal
+	local portrait = notePart(seal, 0.30, 0.16, 0.40, 0.34, paper)
+	local round = Instance.new("UICorner")
+	round.CornerRadius = UDim.new(0.5, 0)
+	round.Parent = portrait
+	local shoulders = notePart(seal, 0.18, 0.57, 0.64, 0.27, paper)
+	local roundShoulders = Instance.new("UICorner")
+	roundShoulders.CornerRadius = UDim.new(0.5, 0)
+	roundShoulders.Parent = shoulders
+	for _, x in ipairs({0.12, 0.70}) do
+		for _, y in ipairs({0.22, 0.43, 0.64}) do
+			notePart(face, x, y, 0.17, 0.075, dark)
+		end
+	end
+	local cashImage = Instance.new("ImageLabel")
+	cashImage.BackgroundTransparency = 1
+	cashImage.Size = UDim2.fromScale(1, 1)
+	cashImage.ScaleType = Enum.ScaleType.Fit
+	cashImage.Visible = false
+	cashImage.Parent = moneyIcon
+
+	local moneyLabel = Instance.new("TextLabel")
+	moneyLabel.BackgroundTransparency = 1
+	moneyLabel.Size = UDim2.fromOffset(0, Config.EspPixel(12))
+	moneyLabel.AutomaticSize = Enum.AutomaticSize.X
+	moneyLabel.LayoutOrder = 2
+	moneyLabel.Font = Enum.Font.GothamBold
+	moneyLabel.TextSize = Config.EspPixel(Config.TagTextSize)
+	moneyLabel.TextStrokeTransparency = 0.4
+	moneyLabel.TextColor3 = Color3.fromRGB(105, 220, 130)
+	moneyLabel.Text = ""
+	moneyLabel.Visible = false
+	moneyLabel.Parent = moneyRow
+
+	-- Screen-space bottom tags: keep a constant pixel gap beneath the projected character bounds.
+	local guiBottom = Instance.new("Frame")
 	guiBottom.Name = "EspTagBottom"
-	guiBottom.Adornee = root
-	guiBottom.AlwaysOnTop = true
-	guiBottom.Size = UDim2.fromOffset(200, 22)
-	guiBottom.StudsOffset = Vector3.new(0, -3, 0)
-	guiBottom.SizeOffset = Vector2.new(0, -0.5) -- hangs below its anchor instead of sitting over it
-	guiBottom.ResetOnSpawn = false
-	guiBottom.Parent = container
+	guiBottom.BackgroundTransparency = 1
+	guiBottom.BorderSizePixel = 0
+	guiBottom.AnchorPoint = Vector2.new(0.5, 0)
+	guiBottom.Size = UDim2.fromOffset(Config.EspPixel(200), Config.EspPixel(22))
+	guiBottom.Visible = false
+	guiBottom.Parent = cornerGui
 
-	-- Inventory: to the right of the player (StudsOffset is in camera space, so +X is screen right),
-	-- a grid of small item icons from the game's sprite sheets, with the count under stackable ones.
-	local guiInv = Instance.new("BillboardGui")
+	-- Inventory follows exactly the same screen-space anchor.
+	local guiInv = Instance.new("Frame")
 	guiInv.Name = "EspInventory"
-	guiInv.Adornee = root
-	guiInv.AlwaysOnTop = true
-	guiInv.Size = UDim2.fromOffset(72, 80)
-	guiInv.StudsOffset = Vector3.new(2.2, 1, 0)
-	guiInv.SizeOffset = Vector2.new(0.5, 0) -- grows to the right of its anchor
-	guiInv.ResetOnSpawn = false
-	guiInv.Parent = container
+	guiInv.BackgroundTransparency = 1
+	guiInv.BorderSizePixel = 0
+	guiInv.AnchorPoint = Vector2.new(0.5, 0)
+	guiInv.Size = UDim2.fromOffset(Config.EspPixel(200), Config.EspPixel(92))
+	guiInv.Visible = false
+	guiInv.Parent = cornerGui
 	-- black panel behind the items, sized to its content
 	local invPanel = Instance.new("Frame")
 	invPanel.Name = "Panel"
@@ -262,29 +377,32 @@ local function buildVisuals(player, character)
 	invPanel.BorderSizePixel = 0
 	invPanel.AutomaticSize = Enum.AutomaticSize.XY
 	invPanel.Size = UDim2.fromOffset(0, 0)
+	invPanel.AnchorPoint = Vector2.new(0.5, 0)
+	invPanel.Position = UDim2.new(0.5, 0, 0, Config.EspPixel(24))
 	invPanel.Visible = false
 	invPanel.Parent = guiInv
 	local invCorner = Instance.new("UICorner")
-	invCorner.CornerRadius = UDim.new(0, 4)
+	invCorner.CornerRadius = UDim.new(0, Config.EspPixel(4))
 	invCorner.Parent = invPanel
 	local invPadding = Instance.new("UIPadding")
-	invPadding.PaddingTop = UDim.new(0, 3)
-	invPadding.PaddingBottom = UDim.new(0, 3)
-	invPadding.PaddingLeft = UDim.new(0, 3)
-	invPadding.PaddingRight = UDim.new(0, 3)
+	invPadding.PaddingTop = UDim.new(0, Config.EspPixel(3))
+	invPadding.PaddingBottom = UDim.new(0, Config.EspPixel(3))
+	invPadding.PaddingLeft = UDim.new(0, Config.EspPixel(3))
+	invPadding.PaddingRight = UDim.new(0, Config.EspPixel(3))
 	invPadding.Parent = invPanel
 	local invGrid = Instance.new("UIGridLayout")
-	invGrid.CellSize = UDim2.fromOffset(13, 15)
-	invGrid.CellPadding = UDim2.fromOffset(1, 1)
+	invGrid.CellSize = UDim2.fromOffset(Config.EspPixel(13), Config.EspPixel(19))
+	invGrid.CellPadding = UDim2.fromOffset(Config.EspPixel(1), Config.EspPixel(1))
 	invGrid.FillDirectionMaxCells = 4
+	invGrid.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	invGrid.SortOrder = Enum.SortOrder.LayoutOrder
 	invGrid.Parent = invPanel
 
 	local info = Instance.new("TextLabel")
 	info.BackgroundTransparency = 1
-	info.Size = UDim2.new(1, 0, 0, 11)
+	info.Size = UDim2.new(1, 0, 0, Config.EspPixel(11))
 	info.Font = Enum.Font.GothamBold
-	info.TextSize = math.max(Config.TagTextSize - 1, 7)
+	info.TextSize = Config.EspPixel(math.max(Config.TagTextSize - 1, 7))
 	info.TextStrokeTransparency = 0.4
 	info.TextColor3 = Color3.new(1, 1, 1)
 	info.TextYAlignment = Enum.TextYAlignment.Top
@@ -295,20 +413,20 @@ local function buildVisuals(player, character)
 	-- sprite sheet (ITEMS[id].sheet + .rect), side by side under the distance line.
 	local iconRow = Instance.new("Frame")
 	iconRow.BackgroundTransparency = 1
-	iconRow.Position = UDim2.fromOffset(0, 11)
-	iconRow.Size = UDim2.new(1, 0, 0, 10)
+	iconRow.Position = UDim2.fromOffset(0, Config.EspPixel(11))
+	iconRow.Size = UDim2.new(1, 0, 0, Config.EspPixel(10))
 	iconRow.Parent = guiBottom
 	local rowLayout = Instance.new("UIListLayout")
 	rowLayout.FillDirection = Enum.FillDirection.Horizontal
 	rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	rowLayout.Padding = UDim.new(0, 3)
+	rowLayout.Padding = UDim.new(0, Config.EspPixel(3))
 	rowLayout.Parent = iconRow
 	local icons = {}
 	for index = 1, 2 do
 		local image = Instance.new("ImageLabel")
 		image.BackgroundTransparency = 1
 		image.ScaleType = Enum.ScaleType.Fit
-		image.Size = UDim2.fromOffset(20, 10)
+		image.Size = UDim2.fromOffset(Config.EspPixel(20), Config.EspPixel(10))
 		image.LayoutOrder = index
 		image.Visible = false
 		image.Parent = iconRow
@@ -321,8 +439,13 @@ local function buildVisuals(player, character)
 		GuiBottom = guiBottom,
 		Label = label,
 		Info = info,
-		BarBack = barBack,
-		BarFill = barFill,
+		CornerBox = cornerBox,
+		CornerLines = cornerLines,
+		MoneyRow = moneyRow,
+		MoneyIcon = moneyIcon,
+		MoneyLabel = moneyLabel,
+		BanknoteFallback = note,
+		CashImage = cashImage,
 		Icons = icons,
 		GuiInv = guiInv,
 		InvPanel = invPanel,
@@ -375,9 +498,71 @@ end
 
 local function setVisible(entry, visible)
 	entry.Highlight.Enabled = visible
+	if not visible then entry.CornerBox.Visible = false end
 	entry.Gui.Enabled = visible
-	entry.GuiBottom.Enabled = visible
-	entry.GuiInv.Enabled = visible and Config.ShowInventory
+	if not visible then
+		entry.GuiBottom.Visible = false
+		entry.GuiInv.Visible = false
+	end
+end
+
+-- Project the character bounds onto the screen, then draw only short corner strokes.
+local function updateCornerBox(entry, camera, color)
+	local box = entry.CornerBox
+	-- Bounds are still needed when the corner box itself is turned off.
+	local cf, size = entry.Character:GetBoundingBox()
+	local half = size * 0.5
+	local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+	for _, x in ipairs({-1, 1}) do
+		for _, y in ipairs({-1, 1}) do
+			for _, z in ipairs({-1, 1}) do
+				local p = camera:WorldToViewportPoint(cf:PointToWorldSpace(Vector3.new(half.X*x, half.Y*y, half.Z*z)))
+				if p.Z <= 0.05 then
+					box.Visible = false
+					entry.GuiBottom.Visible = false
+					entry.GuiInv.Visible = false
+					return
+				end
+				minX, minY = math.min(minX, p.X), math.min(minY, p.Y)
+				maxX, maxY = math.max(maxX, p.X), math.max(maxY, p.Y)
+			end
+		end
+	end
+	local w, h = math.floor(maxX - minX + 4), math.floor(maxY - minY + 4)
+	if w < 4 or h < 4 or maxX < 0 or maxY < 0 or minX > camera.ViewportSize.X or minY > camera.ViewportSize.Y then
+		box.Visible = false
+		entry.GuiBottom.Visible = false
+		entry.GuiInv.Visible = false
+		return
+	end
+	local left, top = math.floor(minX - 2), math.floor(minY - 2)
+	local bottomAnchor = UDim2.fromOffset(left + w / 2, top + h + Config.EspPixel(5))
+	entry.GuiBottom.Position = bottomAnchor
+	entry.GuiInv.Position = bottomAnchor
+	entry.GuiBottom.Visible = true
+	entry.GuiInv.Visible = Config.ShowInventory
+	box.Position = UDim2.fromOffset(left, top)
+	box.Size = UDim2.fromOffset(w, h)
+	if not Config.ShowCornerBox then
+		box.Visible = false
+		return
+	end
+	local t = Config.EspPixel(1)
+	local lx = math.max(1, math.floor(w * 0.25))
+	local ly = math.max(1, math.floor(h * 0.20))
+	local segments = {
+		{0,0,lx,t}, {0,0,t,ly},
+		{w-lx,0,lx,t}, {w-t,0,t,ly},
+		{0,h-t,lx,t}, {0,h-ly,t,ly},
+		{w-lx,h-t,lx,t}, {w-t,h-ly,t,ly},
+	}
+	for index, v in ipairs(segments) do
+		local line = entry.CornerLines[index]
+		line.Position = UDim2.fromOffset(v[1], v[2])
+		line.Size = UDim2.fromOffset(v[3], v[4])
+		line.BackgroundColor3 = color
+	end
+	box.Visible = true
 end
 
 -- Role detection (pure lookups, no game-specific names): true when any readable role string of the
@@ -461,42 +646,35 @@ local function itemInfo(id)
 	return lootItems and lootItems[id] or nil
 end
 
-local function bagValue(player)
+-- Estimate inventory value; use reported cash once, not once per cash slot.
+local function bagValue(player, cash)
 	local text = player:GetAttribute("RRInv")
 	if type(text) ~= "string" then
-		return 0
+		return cash or 0, false
 	end
-	local total = 0
-	local carriesCash = false
+	local itemsTotal, fallbackCash = 0, 0
 	for slot in string.gmatch(text, "([^,]+)") do
-		local id, number = string.match(slot, "^([^*]+)%*?(%d*)$")
+		local id, number = string.match(slot, "^%s*([^*%s]+)%*?(%d*)%s*$")
 		if id then
 			local info = itemInfo(id)
 			local price = Config.ItemValues[id] or (type(info) == "table" and tonumber(info.value)) or nil
-			if type(info) == "table" and info.group == "cash" then
-				-- "cash_1" sits in the bag without a number; the amount is the RRDirtyCash attribute (seen in the
-				-- dump: players with RRDirtyCash > 0 all have a cash_1 slot, those at 0 have none)
-				if number ~= "" and tonumber(number) then
-					total += tonumber(number) * (tonumber(info.value) or 1) -- a counted cash stack: "cash_1*640"
-				else
-					carriesCash = true
+			if id == "cash_1" or (type(info) == "table" and info.group == "cash") then
+				local count = tonumber(number)
+				if count then
+					fallbackCash += count * (type(info) == "table" and tonumber(info.value) or 1)
 				end
-			elseif price then
+			elseif price and price >= 0 and price < math.huge then
 				local quantity = 1
-				if type(info) == "table" and (info.group == "cash" or info.stack) then
+				if type(info) == "table" and info.stack then
 					quantity = tonumber(number) or 1
-					if info.lot and tonumber(info.lot) and tonumber(info.lot) > 0 then
-						price = price / tonumber(info.lot)
-					end
+					local lot = tonumber(info.lot)
+					if lot and lot > 0 then price = price / lot end
 				end
-				total += price * quantity
+				itemsTotal += price * quantity
 			end
 		end
 	end
-	if carriesCash then
-		total += tonumber(player:GetAttribute("RRDirtyCash")) or 0
-	end
-	return total
+	return itemsTotal + (cash or fallbackCash), itemsTotal > 0 or cash == nil
 end
 
 -- 950 -> "950", 12950 -> "12.9k", 1250000 -> "1.2M"
@@ -507,6 +685,24 @@ local function formatMoney(value)
 		return string.format("%.1fk", value / 1000)
 	end
 	return tostring(math.floor(value))
+end
+
+-- Do not infer the real value of the bag from item price guesses.
+-- Only use the replicated cash attribute, and do not display a made-up value when it is absent.
+local function reportedCash(player)
+	local amount = tonumber(player:GetAttribute("RRDirtyCash"))
+	if amount == nil or amount ~= amount or amount < 0 or amount == math.huge then
+		return nil
+	end
+	return amount
+end
+
+local function formatExactMoney(value)
+	local raw = tostring(value)
+	local whole, rest = string.match(raw, "^(%d+)(.*)$")
+	if not whole then return raw end
+	local grouped = string.reverse(whole):gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", "")
+	return grouped .. rest
 end
 
 local refreshToggles -- assigned by the panel; keeps the switches in sync with the hotkey
@@ -552,32 +748,48 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 		local color = entry.Role and Config.RoleColors[entry.Role] or colorFor(player)
 		entry.Highlight.FillColor = color
 		entry.Highlight.OutlineColor = color
+		updateCornerBox(entry, camera, color)
 
 		if refreshText then
-			-- top: name (+ money bag when the cash is high)
-			local top = Config.ShowName and player.DisplayName or ""
-			if Config.ShowHealth then
+			-- Top: player name, then a centered row with banknote and amount.
+			local nameText = Config.ShowName and player.DisplayName or ""
+			if Config.ShowHealthPercent then
 				local percent = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1) * 100
-				top = top .. string.format(" %d%%", math.floor(percent + 0.5))
+				nameText = nameText .. string.format(" %d%%", math.floor(percent + 0.5))
 			end
+			entry.Label.Text = nameText
+			entry.Label.Visible = Config.ShowName or Config.ShowHealthPercent
+			entry.Label.TextColor3 = color
+			local showMoney = false
 			if Config.ShowMoneyBag and entry.Role == "Criminal" then
-				local worth = bagValue(player)
-				if worth >= Config.RichThreshold then
-					top = top .. " \u{1F4B0} " .. formatMoney(worth)
+				local cashAmount = reportedCash(player)
+				local worth, estimated = bagValue(player, cashAmount)
+				if worth >= Config.RichThreshold and worth < math.huge then
+					showMoney = true
+					entry.MoneyLabel.Text = (estimated and "≈ " or "") .. formatExactMoney(estimated and math.floor(worth + 0.5) or worth)
+					local cash = itemInfo("cash_1")
+					local rect = type(cash) == "table" and cash.rect or nil
+					local hasImage = type(rect) == "table" and type(cash.sheet) == "string"
+						and tonumber(rect[1]) and tonumber(rect[2]) and tonumber(rect[3]) and tonumber(rect[4])
+						and rect[3] > 0 and rect[4] > 0
+					if hasImage then
+						entry.CashImage.Image = cash.sheet
+						entry.CashImage.ImageRectOffset = Vector2.new(rect[1], rect[2])
+						entry.CashImage.ImageRectSize = Vector2.new(rect[3], rect[4])
+					end
+					entry.CashImage.Visible = not not hasImage
+					entry.BanknoteFallback.Visible = not (hasImage and entry.CashImage.IsLoaded)
 				end
 			end
-			entry.Label.Text = top
-			entry.Label.TextColor3 = color
-			-- bottom: role, distance, health; then the weapon icon
+			entry.MoneyRow.Visible = showMoney
+			entry.Gui:FindFirstChildOfClass("UIListLayout").VerticalAlignment = showMoney and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom
+			entry.MoneyIcon.Visible = showMoney
+			entry.MoneyLabel.Visible = showMoney
+			-- bottom: distance, then the weapon icons
 			local parts = {}
 			if Config.ShowDistance then
 				table.insert(parts, string.format("%dm", math.floor(distance)))
 			end
-			-- health bar: width = health, colour green -> yellow -> red
-			local healthRatio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
-			entry.BarBack.Visible = Config.ShowHealth
-			entry.BarFill.Size = UDim2.fromScale(healthRatio, 1)
-			entry.BarFill.BackgroundColor3 = Color3.fromHSV(healthRatio * 0.33, 0.85, 1)
 			entry.Info.Text = table.concat(parts, " | ")
 			entry.Info.TextColor3 = color
 			-- inventory icons (rebuilt only when the RRInv text changes)
@@ -619,7 +831,7 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 							local image = Instance.new("ImageLabel")
 							image.BackgroundTransparency = 1
 							image.ScaleType = Enum.ScaleType.Fit
-							image.Size = UDim2.fromOffset(13, 10)
+							image.Size = UDim2.fromOffset(Config.EspPixel(13), Config.EspPixel(10))
 							image.Image = info.sheet
 							image.ImageRectOffset = Vector2.new(rect[1], rect[2])
 							image.ImageRectSize = Vector2.new(rect[3], rect[4])
@@ -634,10 +846,10 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 						if amount or not rect then
 							local text = Instance.new("TextLabel")
 							text.BackgroundTransparency = 1
-							text.Position = UDim2.fromOffset(0, rect and 9 or 0)
-							text.Size = UDim2.fromOffset(13, rect and 6 or 15)
+							text.Position = UDim2.fromOffset(0, Config.EspPixel(rect and 10 or 0))
+							text.Size = UDim2.fromOffset(Config.EspPixel(13), Config.EspPixel(rect and 9 or 19))
 							text.Font = Enum.Font.GothamBold
-							text.TextSize = 6
+							text.TextSize = math.max(7, Config.EspPixel(7))
 							text.TextColor3 = Color3.new(1, 1, 1)
 							text.TextStrokeTransparency = 0.3
 							text.Text = amount or string.sub(id, 1, 3)
@@ -646,7 +858,7 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 					end
 				end
 			end
-			entry.GuiInv.Enabled = Config.ShowInventory and entry.Gui.Enabled
+			entry.GuiInv.Visible = Config.ShowInventory and entry.GuiBottom.Visible
 			-- weapon icons from the game's sprite sheet (only re-applied when the weapon id changes)
 			for index, attribute in ipairs({ "RREq_weapon_0", "RREq_weapon_1" }) do
 				local image = entry.Icons[index]
@@ -659,7 +871,7 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 						image.Image = info.sheet
 						image.ImageRectOffset = Vector2.new(rect[1], rect[2])
 						image.ImageRectSize = Vector2.new(rect[3], rect[4])
-						image.Size = UDim2.fromOffset(math.clamp(math.floor(10 * rect[3] / rect[4]), 12, 30), 10)
+						image.Size = UDim2.fromOffset(Config.EspPixel(math.clamp(math.floor(10 * rect[3] / rect[4]), 12, 30)), Config.EspPixel(10))
 						image.Visible = true
 					else
 						image.Visible = false
@@ -3113,6 +3325,7 @@ end
 addTab("ESP")
 addToggle(1, "ESP", "Enabled")
 addToggle(2, "Inventory", "ShowInventory")
+addToggle(3, "Corner box", "ShowCornerBox")
 
 addTab("Combat")
 addToggle(1, "Aimbot", "Aimbot")
@@ -3135,8 +3348,254 @@ addToggle(5, "Free cam", "FreeCam", "FreeCamSpeed")
 addTab("Car")
 addToggle(1, "Car speed", "CarSpeedEnabled")
 addNumberBox(2, "Car speed value", "CarSpeed")
-addToggle(4, "Car jump", "CarJump", "CarJumpPower")
 addChoice(3, "Car color", "CarColor", { "Off", "Red", "Blue", "Green", "Yellow", "Black", "White", "Pink", "Orange", "Purple" })
+addToggle(4, "Car jump", "CarJump", "CarJumpPower")
+
+-- Mobile HUD editor: changes only the local appearance/position of existing game GUI buttons.
+-- No input simulation, game remotes, or changes to button actions.
+addTab("Mobile HUD")
+do
+	local playerGui = localPlayer:WaitForChild("PlayerGui")
+	local saved = setmetatable({}, { __mode = "k" })
+	local handles = {}
+	local selected, drag, editing = nil, nil, false
+	local overlay = Instance.new("ScreenGui")
+	overlay.Name = "WrenchMobileHudEditor"
+	overlay.ResetOnSpawn = false
+	overlay.IgnoreGuiInset = true
+	pcall(function() overlay.ScreenInsets = Enum.ScreenInsets.None end)
+	overlay.DisplayOrder = 10000
+	overlay.Enabled = false
+	overlay.Parent = playerGui
+
+	local layer = Instance.new("Frame")
+	layer.Name = "Handles"
+	layer.Size = UDim2.fromScale(1, 1)
+	layer.BackgroundTransparency = 1
+	layer.Parent = overlay
+
+	local toolbar = Instance.new("Frame")
+	toolbar.AnchorPoint = Vector2.new(0.5, 0)
+	toolbar.Position = UDim2.new(0.5, 0, 0, 48)
+	toolbar.Size = UDim2.new(0.96, 0, 0, 86)
+	toolbar.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+	toolbar.ZIndex = 20
+	toolbar.Parent = layer
+	corner(toolbar, 8)
+	local limit = Instance.new("UISizeConstraint")
+	limit.MaxSize = Vector2.new(500, 86)
+	limit.Parent = toolbar
+
+	local status = makeText(toolbar, "Touche un bouton du jeu", 12, Theme.Text, Enum.Font.GothamBold)
+	status.Position = UDim2.fromOffset(8, 3)
+	status.Size = UDim2.new(1, -16, 0, 20)
+	status.TextTruncate = Enum.TextTruncate.AtEnd
+	status.ZIndex = 21
+
+	local function control(text, col, line, callback)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(1/3, -6, 0, 26)
+		b.Position = UDim2.new(col/3, 3, 0, 25 + line*29)
+		b.BackgroundColor3 = Theme.Row
+		b.TextColor3 = Theme.Text
+		b.Text = text
+		b.TextSize = 12
+		b.Font = Enum.Font.GothamBold
+		b.ZIndex = 22
+		b.Parent = toolbar
+		corner(b, 5)
+		b.Activated:Connect(callback)
+	end
+
+	local function isGameButton(obj)
+		if not obj:IsA("GuiButton") or not obj:IsDescendantOf(playerGui) then return false end
+		if obj.AbsoluteSize.X < 8 or obj.AbsoluteSize.Y < 8 then return false end
+		local p = obj
+		while p and p ~= playerGui do
+			if p == overlay or p == buttonGui or p == container or p.Name:match("^Wrench") then return false end
+			if p:IsA("GuiObject") and not p.Visible then return false end
+			if p:IsA("ScreenGui") then return p.Enabled end
+			p = p.Parent
+		end
+		return false
+	end
+
+	local function remember(obj)
+		local state = saved[obj]
+		if not state then
+			state = { position = obj.Position, fade = 0, props = {} }
+			saved[obj] = state
+		end
+		local function rememberProps(item)
+			local props = state.props[item] or {}
+			state.props[item] = props
+			local function capture(key)
+				if props[key] == nil then props[key] = item[key] end
+			end
+			if item:IsA("GuiObject") then capture("BackgroundTransparency") end
+			if item:IsA("ImageLabel") or item:IsA("ImageButton") then capture("ImageTransparency") end
+			if item:IsA("TextLabel") or item:IsA("TextButton") or item:IsA("TextBox") then
+				capture("TextTransparency")
+				capture("TextStrokeTransparency")
+			end
+			if item:IsA("UIStroke") then capture("Transparency") end
+		end
+		rememberProps(obj)
+		for _, child in ipairs(obj:GetDescendants()) do rememberProps(child) end
+		return state
+	end
+
+	local function managed(obj)
+		local p = obj.Parent
+		return p and (p:FindFirstChildWhichIsA("UIGridStyleLayout") ~= nil
+			or p:FindFirstChildWhichIsA("UIPageLayout") ~= nil)
+	end
+
+	local function showStatus()
+		if not selected or not selected.Parent then
+			status.Text = "Touche un bouton du jeu"
+			return
+		end
+		local state = remember(selected)
+		status.Text = selected.Name .. " | Transparence +" .. math.floor(state.fade*100 + 0.5) .. "%"
+			.. (managed(selected) and " | Position verrouillee" or "")
+	end
+
+	local function fade(amount)
+		if not selected or not selected.Parent then return end
+		local state = remember(selected)
+		state.fade = math.clamp(state.fade + amount, 0, 0.9)
+		for item, props in pairs(state.props) do
+			if item.Parent then
+				for key, original in pairs(props) do
+					item[key] = original + (1 - original) * state.fade
+				end
+			end
+		end
+		showStatus()
+	end
+
+	local function restore(obj)
+		local state = saved[obj]
+		if not state then return end
+		if obj.Parent then obj.Position = state.position end
+		for item, props in pairs(state.props) do
+			if item.Parent then
+				for key, original in pairs(props) do item[key] = original end
+			end
+		end
+		saved[obj] = nil
+	end
+
+	local function restoreAll()
+		for obj in pairs(saved) do restore(obj) end
+	end
+
+	local function closeEditor()
+		editing, drag, selected = false, nil, nil
+		overlay.Enabled = false
+		for obj, h in pairs(handles) do h:Destroy(); handles[obj] = nil end
+		if panel.Parent then panel.Visible = true end
+	end
+
+	control("Moins transparent", 0, 0, function() fade(-0.1) end)
+	control("Plus transparent", 1, 0, function() fade(0.1) end)
+	control("Terminer", 2, 0, closeEditor)
+	control("Reset touche", 0, 1, function() if selected then restore(selected); showStatus() end end)
+	control("Reset tout", 1, 1, function() restoreAll(); showStatus() end)
+	control("Desel.", 2, 1, function() selected = nil; showStatus() end)
+
+	local function createHandle(obj)
+		local h = Instance.new("TextButton")
+		h.BackgroundColor3 = Color3.fromRGB(75, 170, 255)
+		h.BackgroundTransparency = 0.83
+		h.BorderSizePixel = 0
+		h.Text = ""
+		h.AutoButtonColor = false
+		h.ZIndex = 3
+		h.Parent = layer
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(75, 170, 255)
+		stroke.Thickness = 1
+		stroke.Parent = h
+		h.InputBegan:Connect(function(input)
+			if drag or not editing or not isGameButton(obj) then return end
+			if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+			selected = obj
+			remember(obj)
+			showStatus()
+			if managed(obj) then return end
+			local p = obj.Parent
+			local parentSize = p:IsA("GuiObject") and p.AbsoluteSize or layer.AbsoluteSize
+			if parentSize.X <= 0 or parentSize.Y <= 0 then return end
+			drag = { input = input, obj = obj, start = input.Position, pos = obj.Position,
+				abs = obj.AbsolutePosition - layer.AbsolutePosition, size = obj.AbsoluteSize, parentSize = parentSize }
+		end)
+		handles[obj] = h
+	end
+
+	local function scan()
+		for _, obj in ipairs(playerGui:GetDescendants()) do
+			if isGameButton(obj) and not handles[obj] then createHandle(obj) end
+		end
+		for obj, h in pairs(handles) do
+			if not isGameButton(obj) then h:Destroy(); handles[obj] = nil end
+		end
+	end
+
+	local elapsed = 0
+	table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
+		if not editing then return end
+		elapsed += dt
+		if elapsed >= 0.25 then elapsed = 0; scan() end
+		for obj, h in pairs(handles) do
+			if obj.Parent then
+				local pos, size = obj.AbsolutePosition - layer.AbsolutePosition, obj.AbsoluteSize
+				h.Position = UDim2.fromOffset(pos.X, pos.Y)
+				h.Size = UDim2.fromOffset(size.X, size.Y)
+				h.BackgroundColor3 = obj == selected and Color3.fromRGB(60, 220, 100) or Color3.fromRGB(75, 170, 255)
+				h.ZIndex = obj == selected and 12 or math.clamp(obj.ZIndex, 1, 10)
+			end
+		end
+	end))
+
+	table.insert(globalConnections, UserInputService.InputChanged:Connect(function(input)
+		local d = drag
+		if not editing or not d or not d.obj.Parent then return end
+		if d.input.UserInputType == Enum.UserInputType.Touch then
+			if input ~= d.input then return end
+		elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+		local delta = input.Position - d.start
+		local view = layer.AbsoluteSize
+		local x = math.clamp(d.abs.X + delta.X, 0, math.max(0, view.X - d.size.X)) - d.abs.X
+		local y = math.clamp(d.abs.Y + delta.Y, 0, math.max(0, view.Y - d.size.Y)) - d.abs.Y
+		d.obj.Position = UDim2.new(d.pos.X.Scale + x/d.parentSize.X, d.pos.X.Offset,
+			d.pos.Y.Scale + y/d.parentSize.Y, d.pos.Y.Offset)
+	end))
+	table.insert(globalConnections, UserInputService.InputEnded:Connect(function(input)
+		if drag and input == drag.input then drag = nil end
+	end))
+
+	addButton(1, "Modifier les touches du jeu", function()
+		if not UserInputService.TouchEnabled then return false end
+		editing = true
+		panel.Visible = false
+		overlay.Enabled = true
+		showStatus()
+		scan()
+		return true
+	end)
+	addButton(2, "Reset des touches du jeu", function() restoreAll(); return true end)
+	local note = makeText(rowParent, "Mobile : selectionne puis glisse les boutons du jeu.", 11, Theme.Muted)
+	note.Size = UDim2.new(1, 0, 0, 28)
+	note.TextWrapped = true
+	note.LayoutOrder = 3
+	table.insert(globalConnections, { Disconnect = function()
+		editing, drag = false, nil
+		restoreAll()
+		overlay:Destroy()
+	end })
+end
 
 addTab("Config")
 addButton(0, "Copy shot report", function()
@@ -3334,6 +3793,7 @@ unload = function()
 	end
 	buttonGui:Destroy()
 	circleGui:Destroy()
+	cornerGui:Destroy()
 	for _, c in ipairs(globalConnections) do
 		c:Disconnect()
 	end
