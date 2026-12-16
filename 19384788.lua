@@ -2924,6 +2924,37 @@ do
 				end
 				PRONE_CAR.loading = false
 			end
+			-- ESSAI 2 (HipHeight n'agit pas assis) : on décale la soudure du siège (SeatWeld) vers le haut. Ton client simule
+			-- l'ensemble véhicule + perso, donc la position de ton corps part de chez toi ; non vérifié que les autres la voient.
+			do
+				local weld = PRONE_CAR.weld
+				if weld and (not weld.Parent or not (wantCar and seat and weld.Parent == seat)) then
+					if weld.Parent then pcall(function() weld.C0 = PRONE_CAR.weldC0 end) end
+					PRONE_CAR.weld, PRONE_CAR.weldC0 = nil, nil
+					weld = nil
+				end
+				if wantCar and seat and root and not weld then
+					for _, w in ipairs(seat:GetChildren()) do
+						if w:IsA("Weld") and (w.Part1 == root or w.Part0 == root) then
+							PRONE_CAR.weld, PRONE_CAR.weldC0 = w, w.C0
+							print("[ALLONGÉ RÉEL] soudure du siège trouvée : " .. w.Name)
+							break
+						end
+					end
+					weld = PRONE_CAR.weld
+				end
+				if weld and wantCar then
+					local up = PRONE_CAR.weldUp or 1.8
+					local base = PRONE_CAR.weldC0
+					pcall(function()
+						if weld.Part1 == root then
+							weld.C0 = CFrame.new(0, up, 0) * base -- décalage vers le haut dans le repère du siège
+						else
+							weld.C0 = base * CFrame.new(0, -up, 0)
+						end
+					end)
+				end
+			end
 			if seat ~= nil and PRONE_CAR.lastState ~= tostring(wantCar) .. tostring(PRONE_CAR.track ~= nil) then
 				PRONE_CAR.lastState = tostring(wantCar) .. tostring(PRONE_CAR.track ~= nil)
 				print(("[ALLONGÉ RÉEL] en véhicule : animation voulue=%s, track chargé=%s, échec=%s, chargement=%s"):format(tostring(wantCar), tostring(PRONE_CAR.track ~= nil), tostring(PRONE_CAR.failed ~= nil), tostring(PRONE_CAR.loading)))
@@ -2942,7 +2973,7 @@ do
 					if Config.ProneCarFreeze ~= false and track.Length > 0.4 then
 						-- 3e méthode : ralenti quasi total sur la fin (la pose couchée ne bouge plus à l'œil, plus de saccade),
 						-- l'animation reste en lecture ; un saut en arrière n'a lieu que toutes les ~20 s.
-						local holdFrom = track.Length * 0.56 -- point de blocage : moitié de l'animation (trop tard à la fin ; dis-moi plus tôt/plus tard)
+						local holdFrom = track.Length * 0.50 -- point de blocage : moitié de l'animation (trop tard à la fin ; dis-moi plus tôt/plus tard)
 						if track.TimePosition >= holdFrom then
 							if track.Speed > 0.05 then track:AdjustSpeed(0.02) end
 							if track.TimePosition >= holdFrom + 0.3 then
