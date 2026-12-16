@@ -3304,6 +3304,7 @@ addTab("Mobile HUD")
 ;(function()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	local saved = setmetatable({}, { __mode = "k" })
+	local excluded = setmetatable({}, { __mode = "k" }) -- éléments que le jeu repositionne lui-même : on n'y touche plus du tout
 	local handles = {}
 	local selected, drag, editing = nil, nil, false
 	local overlay = Instance.new("ScreenGui")
@@ -3386,7 +3387,7 @@ addTab("Mobile HUD")
 		local lowered = string.lower(obj.Name)
 		local movable = obj:IsA("GuiButton")
 			or (obj:IsA("GuiObject") and (string.find(lowered, "thumbstick", 1, true) or string.find(lowered, "jump", 1, true)))
-		if not movable or not obj:IsDescendantOf(playerGui) then return false end
+		if not movable or excluded[obj] or not obj:IsDescendantOf(playerGui) then return false end
 		if obj.AbsoluteSize.X < 8 or obj.AbsoluteSize.Y < 8 then return false end
 		local p = obj
 		while p and p ~= playerGui do
@@ -3497,7 +3498,7 @@ addTab("Mobile HUD")
 	end
 	local function applyLayout(obj)
 		local rec = layoutSaved[pathOf(obj)]
-		if not rec or not obj.Parent then return end
+		if not rec or not obj.Parent or excluded[obj] then return end
 		local state = remember(obj)
 		if type(rec.size) == "table" and #rec.size == 4 then
 			state.wantSize = UDim2.new(rec.size[1], rec.size[2], rec.size[3], rec.size[4])
@@ -3594,6 +3595,7 @@ addTab("Mobile HUD")
 		h.InputBegan:Connect(function(input)
 			if drag or not editing or not isGameButton(obj) then return end
 			if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+			if selected ~= obj then print("[HUD] sélection : " .. pathOf(obj)) end
 			selected = obj
 			remember(obj)
 			showStatus()
@@ -3654,12 +3656,41 @@ addTab("Mobile HUD")
 
 	-- Ré-applique chaque image la position / taille choisies : le bouton de saut officiel de Roblox est replacé par le
 	-- script de contrôles de Roblox (changement d'écran, réapparition...), ce qui annulait le déplacement.
+	-- Un élément que le jeu replace lui-même en continu (invite "Fermer la porte", icône d'arme, bouton Vue, flèche verte...) ne
+	-- doit pas être combattu : si le jeu défait notre réglage plus de 12 fois en 1 s, l'élément est rendu au jeu
+	-- (réglage annulé, oublié, plus de poignée), et il est listé dans la console.
+	local function giveBack(obj, state)
+		excluded[obj] = true
+		layoutSaved[pathOf(obj)] = nil
+		state.wantPos, state.wantSize = nil, nil
+		pcall(function()
+			obj.Position = state.position
+			obj.Size = state.size
+		end)
+		for item, props in pairs(state.props) do
+			if item.Parent then
+				for key, original in pairs(props) do pcall(function() item[key] = original end) end
+			end
+		end
+		saved[obj] = nil
+		if handles[obj] then handles[obj]:Destroy(); handles[obj] = nil end
+		if selected == obj then selected = nil end
+		print("[HUD] élément géré par le jeu, laissé tranquille : " .. pathOf(obj))
+	end
+
 	local function pinStep()
 		if drag then return end -- pendant un glissement, seul le doigt décide
+		local now = os.clock()
 		for obj, state in pairs(saved) do
 			if obj.Parent then
-				if state.wantPos and obj.Position ~= state.wantPos then obj.Position = state.wantPos end
-				if state.wantSize and obj.Size ~= state.wantSize then obj.Size = state.wantSize end
+				local fixed = false
+				if state.wantPos and obj.Position ~= state.wantPos then obj.Position = state.wantPos fixed = true end
+				if state.wantSize and obj.Size ~= state.wantSize then obj.Size = state.wantSize fixed = true end
+				if fixed then
+					if now - (state.window or 0) > 1 then state.window, state.fixes = now, 0 end
+					state.fixes = (state.fixes or 0) + 1
+					if state.fixes > 12 then giveBack(obj, state) end
+				end
 			end
 		end
 	end
