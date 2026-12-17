@@ -117,6 +117,7 @@ local Config = {
 	FlyCar = false, -- vol du véhicule dans lequel tu es assis (Espace = monter, Ctrl gauche = descendre)
 	FlyCarSpeed = 90, -- vitesse de vol en studs par seconde
 	UiMode = "Auto", -- plateforme : Auto (détectée), PC (menu à gauche au milieu) ou Mobile (menu plus petit, au milieu de l'écran) ; même interface
+	MobileScale = nil, -- taille du menu sur mobile (ex. 0.45) ; nil = automatique, plus petit qu'avant
 	CarGalaxy = true, -- la voiture (vraie voiture, ou char/sport/camion dessiné) est recouverte de la texture galaxie
 	TankCar = true, -- quand tu es dans un véhicule, tu le vois comme un char d'assaut (visuel local, le serveur ne reçoit rien)
 	StayUpright = false, -- ton perso reste droit (pas d'inclinaison de course/saut) : visuel local, le serveur ne reçoit rien
@@ -4756,7 +4757,8 @@ do local okUi, errUi = pcall(function()
 			end
 			local mobile = buttonGui:GetAttribute("Mobile") == true
 			local sc = 1
-			if mobile then sc = math.clamp(math.min((view.Y - 24) / h, (view.X - 24) / w), 0.45, 0.85) end
+			if mobile then sc = math.clamp(math.min((view.Y - 24) / h, (view.X - 24) / w) * 0.7, 0.34, 0.55) end -- mobile : plus petit (Config.MobileScale pour régler)
+			if mobile and tonumber(Config.MobileScale) then sc = math.clamp(tonumber(Config.MobileScale), 0.25, 1) end
 			ps.Scale = sc
 			if mobile then
 				panel.Position = UDim2.fromOffset(math.max(0, math.floor((view.X - w * sc) / 2)), math.max(0, math.floor((view.Y - h * sc) / 2)))
