@@ -4757,7 +4757,7 @@ do local okUi, errUi = pcall(function()
 			end
 			local mobile = buttonGui:GetAttribute("Mobile") == true
 			local sc = 1
-			if mobile then sc = math.clamp(math.min((view.Y - 24) / h, (view.X - 24) / w) * 0.7, 0.34, 0.55) end -- mobile : plus petit (Config.MobileScale pour régler)
+			if mobile then sc = math.clamp(math.min((view.Y - 24) / h, (view.X - 24) / w) * 0.85, 0.4, 0.66) end -- mobile : plus petit (Config.MobileScale pour régler)
 			if mobile and tonumber(Config.MobileScale) then sc = math.clamp(tonumber(Config.MobileScale), 0.25, 1) end
 			ps.Scale = sc
 			if mobile then
