@@ -4401,7 +4401,9 @@ end)
 
 -- Deux interfaces : PC = rectangle en hauteur, fond noir, coins arrondis, onglets sur le côté gauche ; Mobile = panneau compact
 -- d'origine. "Auto" choisit selon l'appareil ; le bouton PC/MOB dans l'en-tête permet de basculer.
-do
+-- Le bloc est exécuté dans une fonction protégée : ses ~60 variables locales ne comptent plus dans la limite du script
+-- (200 par fonction) et une erreur d'interface s'affiche en console au lieu d'empêcher tout le script de démarrer.
+do local okUi, errUi = pcall(function()
 	local side, main = nil, nil
 	-- Vraies icônes dessinées en formes (aucune image ni emoji) : œil, viseur, éclair, voiture, téléphone.
 	-- Chaque fonction renvoie un conteneur 24x24 et une fonction qui change la couleur de l'icône.
@@ -5152,7 +5154,8 @@ do
 			end
 		end)
 	end
-end
+	print("[ESP] interface prete")
+end) if not okUi then warn("[ESP] interface : " .. tostring(errUi)) pcall(function() panel.Visible = true end) end end
 
 -- Collapse hides the whole panel and leaves a small round button where it was, to bring it back.
 local reopen = Instance.new("TextButton")
