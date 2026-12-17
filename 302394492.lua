@@ -24,6 +24,7 @@ local Config = {
 	ShowCornerBox = true,
 	ShowSkeleton = true, -- squelette dessiné sur le corps (os reliés, couleur du rôle)
 	ShowCardIcon = true, -- pictogramme avec gilet au centre de la fiche
+	BoxScaleMobile = 0.7, -- taille de la box ESP sur téléphone (1 = normale, plus bas = plus petite)
 	ShowCard = true, -- fiche joueur : REMPLACE l'ancien ESP (surbrillance, nom, distance, icônes, inventaire) ; décocher pour le retrouver : cadre plein, [RÔLE] [état] au-dessus, arme en dessous, pictogramme au centre
 	ShowDistance = true,
 	TextUpdateInterval = 0.1, -- seconds
@@ -155,6 +156,7 @@ local Config = {
 do
 	local mobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled and not UserInputService.MouseEnabled
 	local scale = mobile and 0.9 or 1.5
+	Config.EspMobile = mobile -- téléphone détecté (sert à réduire la box)
 	Config.EspPixel = function(value)
 		return math.floor(value * scale + 0.5)
 	end
@@ -727,6 +729,13 @@ local function updateCornerBox(entry, camera, color)
 		local pad = 6 + math.floor(h * 0.05)
 		top = top - pad
 		h = h + pad * 2
+		if Config.EspMobile then
+			-- téléphone : box plus petite, gardée centrée sur le perso (Config.BoxScaleMobile pour régler)
+			local k = math.clamp(tonumber(Config.BoxScaleMobile) or 0.7, 0.3, 1)
+			local nh = math.max(8, math.floor(h * k))
+			top = top + math.floor((h - nh) / 2)
+			h = nh
+		end
 		local nw = math.max(3, math.floor(h * 0.58)) -- toujours proportionnel : reste un rectangle en hauteur même de loin
 		left = left + math.floor((w - nw) / 2)
 		w = nw
