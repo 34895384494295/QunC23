@@ -280,24 +280,24 @@ local function buildVisuals(player, character)
 	local cardFill = Instance.new("Frame")
 	cardFill.Name = "CardFill"
 	cardFill.Size = UDim2.fromScale(1, 1)
-	cardFill.BackgroundTransparency = 0.35
+	cardFill.BackgroundTransparency = 1 -- intérieur vide : aucune couleur dedans, seulement le contour
 	cardFill.BackgroundColor3 = Color3.new(1, 1, 1)
-	local cardGrad = Instance.new("UIGradient")
-	cardGrad.Rotation = 90 -- violet en haut, noir en bas
-	cardGrad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(150, 50, 235)),
-		ColorSequenceKeypoint.new(0.55, Color3.fromRGB(60, 15, 110)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(5, 0, 12)),
-	})
-	cardGrad.Parent = cardFill
 	cardFill.BorderSizePixel = 0
 	cardFill.Visible = false
 	cardFill.Parent = cornerBox
 	local cardStroke = Instance.new("UIStroke")
 	cardStroke.Thickness = 2
-	cardStroke.Color = Color3.fromRGB(175, 70, 255)
-	cardStroke.Transparency = 0.55 -- contour plus transparent
+	cardStroke.Color = Color3.new(1, 1, 1) -- la couleur vient du dégradé (même effet que le cercle FOV et les boutons)
+	cardStroke.Transparency = 0
 	cardStroke.Parent = cardFill
+	local cardEdge = Instance.new("UIGradient")
+	cardEdge.Name = "CardEdge"
+	cardEdge.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(215, 140, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(110, 35, 200)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(215, 140, 255)),
+	})
+	cardEdge.Parent = cardStroke
 
 	local function cardTag(anchor, position)
 		local tag = Instance.new("TextLabel")
@@ -742,9 +742,11 @@ local function updateCornerBox(entry, camera, color)
 	entry.CardTop.Visible = false
 	entry.CardWeapon.Visible = card and entry.CardWeapon.Text ~= ""
 	if card then
+		local edge = entry.CardStroke:FindFirstChild("CardEdge")
+		if edge then edge.Rotation = (os.clock() * 150) % 360 end -- le dégradé tourne (150°/s), comme le cercle FOV
 		if entry.CardColor ~= color then
 			entry.CardColor = color
-			entry.CardStroke.Color = Color3.fromRGB(175, 70, 255)
+			entry.CardStroke.Color = Color3.new(1, 1, 1)
 			for _, part in ipairs(entry.CardVestParts) do part.BackgroundColor3 = color end
 			entry.CardBadgeStroke.Color = color
 			entry.CardBadgeDot.BackgroundColor3 = color
