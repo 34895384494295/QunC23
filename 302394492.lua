@@ -24,7 +24,8 @@ local Config = {
 	ShowCornerBox = true,
 	ShowSkeleton = true, -- squelette dessiné sur le corps (os reliés, couleur du rôle)
 	ShowCardIcon = true, -- pictogramme avec gilet au centre de la fiche
-	BoxScaleMobile = 0.45, -- taille de la box ESP sur téléphone (1 = normale, plus bas = plus petite)
+	BoxHeight = 150, -- hauteur fixe de la box ESP à l'écran sur PC, en pixels (ne change jamais avec la distance)
+	BoxHeightMobile = 70, -- idem sur téléphone
 	ShowCard = true, -- fiche joueur : REMPLACE l'ancien ESP (surbrillance, nom, distance, icônes, inventaire) ; décocher pour le retrouver : cadre plein, [RÔLE] [état] au-dessus, arme en dessous, pictogramme au centre
 	ShowDistance = true,
 	TextUpdateInterval = 0.1, -- seconds
@@ -704,57 +705,59 @@ end
 -- Project the character bounds onto the screen, then draw only short corner strokes.
 local function updateCornerBox(entry, camera, color)
 	local box = entry.CornerBox
-	-- Bounds are still needed when the corner box itself is turned off.
-	local cf, size = entry.Character:GetBoundingBox()
-	local half = size * 0.5
-	local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
-	for _, x in ipairs({-1, 1}) do
-		for _, y in ipairs({-1, 1}) do
-			for _, z in ipairs({-1, 1}) do
-				local p = camera:WorldToViewportPoint(cf:PointToWorldSpace(Vector3.new(half.X*x, half.Y*y, half.Z*z)))
-				if p.Z <= 0.05 then
-					box.Visible = false
-					entry.GuiBottom.Visible = false
-					entry.GuiInv.Visible = false
-					return
+	local card = Config.ShowCard == true and entry.CardFill ~= nil
+	local left, top, w, h
+	if card then
+		-- fiche : taille FIXE à l'écran (ne grossit ni ne rétrécit avec la distance), centrée sur le perso.
+		-- Seul le centre du perso est projeté : plus de box qui disparaît quand un coin de ses dimensions passe derrière la caméra.
+		local p = camera:WorldToViewportPoint(entry.Root.Position)
+		local bh = math.max(8, math.floor(Config.EspMobile and (tonumber(Config.BoxHeightMobile) or 70) or (tonumber(Config.BoxHeight) or 150)))
+		local view = camera.ViewportSize
+		if p.Z <= 0.05 or p.X < -bh or p.Y < -bh or p.X > view.X + bh or p.Y > view.Y + bh then
+			box.Visible = false
+			entry.GuiBottom.Visible = false
+			entry.GuiInv.Visible = false
+			return
+		end
+		h = bh
+		w = math.max(3, math.floor(bh * 0.58)) -- rectangle en hauteur
+		left = math.floor(p.X - w / 2)
+		top = math.floor(p.Y - h / 2)
+	else
+		-- Bounds are still needed when the corner box itself is turned off.
+		local cf, size = entry.Character:GetBoundingBox()
+		local half = size * 0.5
+		local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+		for _, x in ipairs({-1, 1}) do
+			for _, y in ipairs({-1, 1}) do
+				for _, z in ipairs({-1, 1}) do
+					local p = camera:WorldToViewportPoint(cf:PointToWorldSpace(Vector3.new(half.X*x, half.Y*y, half.Z*z)))
+					if p.Z <= 0.05 then
+						box.Visible = false
+						entry.GuiBottom.Visible = false
+						entry.GuiInv.Visible = false
+						return
+					end
+					minX, minY = math.min(minX, p.X), math.min(minY, p.Y)
+					maxX, maxY = math.max(maxX, p.X), math.max(maxY, p.Y)
 				end
-				minX, minY = math.min(minX, p.X), math.min(minY, p.Y)
-				maxX, maxY = math.max(maxX, p.X), math.max(maxY, p.Y)
 			end
 		end
+		w, h = math.floor(maxX - minX + 4), math.floor(maxY - minY + 4)
+		if w < 4 or h < 4 or maxX < 0 or maxY < 0 or minX > camera.ViewportSize.X or minY > camera.ViewportSize.Y then
+			box.Visible = false
+			entry.GuiBottom.Visible = false
+			entry.GuiInv.Visible = false
+			return
+		end
+		left, top = math.floor(minX - 2), math.floor(minY - 2)
 	end
-	local w, h = math.floor(maxX - minX + 4), math.floor(maxY - minY + 4)
-	if w < 4 or h < 4 or maxX < 0 or maxY < 0 or minX > camera.ViewportSize.X or minY > camera.ViewportSize.Y then
-		box.Visible = false
-		entry.GuiBottom.Visible = false
-		entry.GuiInv.Visible = false
-		return
-	end
-	local left, top = math.floor(minX - 2), math.floor(minY - 2)
-	local card = Config.ShowCard == true and entry.CardFill ~= nil
 	-- avec la fiche, le nom de l'arme occupe la ligne sous le cadre : la distance et l'inventaire descendent d'autant
 	local bottomAnchor = UDim2.fromOffset(left + w / 2, top + h + Config.EspPixel(5))
 	entry.GuiBottom.Position = bottomAnchor
 	entry.GuiInv.Position = bottomAnchor
 	entry.GuiBottom.Visible = not card
 	entry.GuiInv.Visible = Config.ShowInventory and not card
-	if card then
-		-- rectangle en hauteur, centré sur le perso
-		-- marge fixe (6 px) + 5 % : la box ne devient pas minuscule de loin
-		local pad = 6 + math.floor(h * 0.05)
-		top = top - pad
-		h = h + pad * 2
-		if Config.EspMobile then
-			-- téléphone : box plus petite, gardée centrée sur le perso (Config.BoxScaleMobile pour régler)
-			local k = math.clamp(tonumber(Config.BoxScaleMobile) or 0.45, 0.2, 1)
-			local nh = math.max(6, math.floor(h * k))
-			top = top + math.floor((h - nh) / 2)
-			h = nh
-		end
-		local nw = math.max(3, math.floor(h * 0.58)) -- toujours proportionnel : reste un rectangle en hauteur même de loin
-		left = left + math.floor((w - nw) / 2)
-		w = nw
-	end
 	box.Position = UDim2.fromOffset(left, top)
 	box.Size = UDim2.fromOffset(w, h)
 	for _, line in ipairs(entry.CornerLines) do line.Visible = not card end
@@ -1331,7 +1334,7 @@ do
 			local character = player.Character
 			if character and character.Parent and conns.kick then
 				local entry = entries[player]
-				if not entry or entry.Character ~= character then
+				if not entry or entry.Character ~= character or not entry.Root.Parent or not entry.Humanoid.Parent then
 					conns.kick(character)
 				end
 			end
