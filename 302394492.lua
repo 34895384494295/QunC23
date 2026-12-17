@@ -24,7 +24,7 @@ local Config = {
 	ShowCornerBox = true,
 	ShowSkeleton = true, -- squelette dessiné sur le corps (os reliés, couleur du rôle)
 	ShowCardIcon = true, -- pictogramme avec gilet au centre de la fiche
-	BoxScaleMobile = 0.7, -- taille de la box ESP sur téléphone (1 = normale, plus bas = plus petite)
+	BoxScaleMobile = 0.45, -- taille de la box ESP sur téléphone (1 = normale, plus bas = plus petite)
 	ShowCard = true, -- fiche joueur : REMPLACE l'ancien ESP (surbrillance, nom, distance, icônes, inventaire) ; décocher pour le retrouver : cadre plein, [RÔLE] [état] au-dessus, arme en dessous, pictogramme au centre
 	ShowDistance = true,
 	TextUpdateInterval = 0.1, -- seconds
@@ -731,8 +731,8 @@ local function updateCornerBox(entry, camera, color)
 		h = h + pad * 2
 		if Config.EspMobile then
 			-- téléphone : box plus petite, gardée centrée sur le perso (Config.BoxScaleMobile pour régler)
-			local k = math.clamp(tonumber(Config.BoxScaleMobile) or 0.7, 0.3, 1)
-			local nh = math.max(8, math.floor(h * k))
+			local k = math.clamp(tonumber(Config.BoxScaleMobile) or 0.45, 0.2, 1)
+			local nh = math.max(6, math.floor(h * k))
 			top = top + math.floor((h - nh) / 2)
 			h = nh
 		end
