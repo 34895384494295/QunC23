@@ -3104,8 +3104,7 @@ circleGui.Parent = rootParent
 
 local circle = Instance.new("Frame")
 circle.AnchorPoint = Vector2.new(0.5, 0.5)
-circle.BackgroundColor3 = Color3.new(1, 1, 1) -- la couleur vient du dégradé violet -> noir
-circle.BackgroundTransparency = 0.7 -- fond léger : on voit toujours la scène à travers le cercle
+circle.BackgroundTransparency = 1 -- intérieur vide : seulement le cercle (contour)
 circle.BorderSizePixel = 0
 circle.Visible = false
 circle.Parent = circleGui
@@ -3113,31 +3112,22 @@ local circleCorner = Instance.new("UICorner")
 circleCorner.CornerRadius = UDim.new(1, 0)
 circleCorner.Parent = circle
 local circleStroke = Instance.new("UIStroke")
-circleStroke.Color = Color3.new(1, 1, 1) -- la couleur vient du dégradé du contour
-circleStroke.Transparency = 0.35
+circleStroke.Color = Color3.new(1, 1, 1) -- la couleur vient du dégradé (même effet que le contour des boutons)
+circleStroke.Transparency = 0
 circleStroke.Thickness = 2
 circleStroke.Parent = circle
 do
 	local edge = Instance.new("UIGradient")
-	edge.Rotation = 45 -- contour : violet vif d'un côté, noir de l'autre
+	edge.Name = "CircleEdge"
 	edge.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(190, 100, 255)),
-		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(80, 25, 150)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0)),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(215, 140, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(110, 35, 200)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(215, 140, 255)),
 	})
 	edge.Parent = circleStroke
-	local fill = Instance.new("UIGradient")
-	fill.Rotation = 90 -- violet en haut, noir en bas (même effet que la box de l'ESP)
-	fill.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(150, 50, 235)),
-		ColorSequenceKeypoint.new(0.35, Color3.fromRGB(70, 20, 130)),
-		ColorSequenceKeypoint.new(0.7, Color3.fromRGB(10, 0, 20)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0)),
-	})
-	fill.Parent = circle
 end
 
-table.insert(globalConnections, RunService.RenderStepped:Connect(function()
+table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 	circle.Visible = Config.SilentAim and Config.SilentAimShowCircle
 	local camera = workspace.CurrentCamera
 	if circle.Visible and camera then
@@ -3147,6 +3137,11 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function()
 		-- that fits, in yellow, meaning "the real zone is bigger than this, it covers the whole screen".
 		local fits = math.min(camera.ViewportSize.X, camera.ViewportSize.Y) / 2 - 4
 		local radius = math.min(Config.SilentAimFov, fits)
+		local edge = circleStroke:FindFirstChild("CircleEdge")
+		if edge then
+			edge.Enabled = not (Config.SilentAimFov > fits) -- FOV plus grand que l'écran : cercle jaune fixe
+			edge.Rotation = (edge.Rotation + 150 * dt) % 360 -- le dégradé tourne comme sur les boutons
+		end
 		circleStroke.Color = Config.SilentAimFov > fits and Color3.fromRGB(255, 220, 60) or Color3.new(1, 1, 1)
 		circle.Size = UDim2.fromOffset(radius * 2, radius * 2)
 	end
