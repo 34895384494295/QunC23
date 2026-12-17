@@ -640,15 +640,30 @@ local function trackPlayer(player)
 	local conns = {}
 	playerConnections[player] = conns
 
+	-- Construit l'ESP d'un perso sans doublon ; une erreur est affichée et sera retentée par la surveillance plus bas.
+	conns.kick = function(character)
+		if conns.busy then
+			return
+		end
+		conns.busy = true
+		task.spawn(function()
+			local ok, err = pcall(buildVisuals, player, character)
+			conns.busy = nil
+			if not ok then
+				warn("[ESP] fiche de " .. player.Name .. " : " .. tostring(err))
+			end
+		end)
+	end
+
 	table.insert(conns, player.CharacterAdded:Connect(function(character)
-		task.spawn(buildVisuals, player, character)
+		conns.kick(character)
 	end))
 	table.insert(conns, player.CharacterRemoving:Connect(function()
 		clearVisuals(player)
 	end))
 
 	if player.Character then
-		task.spawn(buildVisuals, player, player.Character)
+		conns.kick(player.Character)
 	end
 end
 
@@ -1301,6 +1316,27 @@ table.insert(globalConnections, Players.PlayerAdded:Connect(trackPlayer))
 table.insert(globalConnections, Players.PlayerRemoving:Connect(untrackPlayer))
 for _, p in ipairs(Players:GetPlayers()) do
 	trackPlayer(p)
+end
+-- Surveillance : au lancement (surtout sur téléphone, où les persos des autres joueurs arrivent en retard) ou après une
+-- construction ratée, un perso sans ESP est retenté toutes les 1,5 s au lieu d'attendre qu'il réapparaisse.
+do
+	local sinceCheck = 0
+	table.insert(globalConnections, RunService.Heartbeat:Connect(function(dt)
+		sinceCheck = sinceCheck + dt
+		if sinceCheck < 1.5 then
+			return
+		end
+		sinceCheck = 0
+		for player, conns in pairs(playerConnections) do
+			local character = player.Character
+			if character and character.Parent and conns.kick then
+				local entry = entries[player]
+				if not entry or entry.Character ~= character then
+					conns.kick(character)
+				end
+			end
+		end
+	end))
 end
 
 ------------------------------------------------------------------------------------------------
