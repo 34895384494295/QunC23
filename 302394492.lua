@@ -921,7 +921,7 @@ local function updateCornerBox(entry, camera, color)
 				elseif roleKey == "Criminal" then
 					light, dark = Color3.fromRGB(255, 140, 140), Color3.fromRGB(190, 15, 15)
 				elseif roleKey == "Ally" then
-					light, dark = Color3.fromRGB(255, 255, 255), Color3.fromRGB(185, 185, 195) -- coéquipier : blanc
+					light, dark = Color3.fromRGB(255, 255, 255), Color3.fromRGB(95, 105, 130) -- coéquipier : blanc, creux gris-bleu bien visible pour l'effet
 				end
 				edge.Color = ColorSequence.new({
 					ColorSequenceKeypoint.new(0, light),
@@ -1346,6 +1346,11 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			or humanoid.Health <= 0
 			or (Config.HideAllies and isAlly(player))
 		then
+			-- perso déchargé par le jeu (streaming) : on note à quelle distance, pour comprendre la coupure
+			if Config.Enabled and entry.LastDist and humanoid.Health > 0 and (not entry.Character.Parent or not root.Parent) and now - (Config.StreamLogAt or 0) > 5 then
+				Config.StreamLogAt = now
+				print(string.format("[ESP] %s decharge par le jeu (streaming) vers %d m", player.Name, math.floor(entry.LastDist)))
+			end
 			setVisible(entry, false)
 			continue
 		end
@@ -1356,6 +1361,7 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			continue
 		end
 
+		entry.LastDist = distance
 		setVisible(entry, true)
 		if refreshText then
 			entry.Role = Config.ShowPolice and roleOf(player) or nil
