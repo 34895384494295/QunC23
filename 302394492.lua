@@ -35,7 +35,8 @@ local Config = {
 	ToggleKey = Enum.KeyCode.RightShift, -- toggles ESP
 	Intro = true, -- effet de lancement : un contour violet fait le tour de l'écran, puis le menu s'ouvre (false = désactivé)
 	MaxDistance = 1500, -- studs
-	HideAllies = true, -- ignored when the game has no teams
+	HideAllies = false, -- true : cache les coéquipiers ; false (défaut) : ils s'affichent en blanc
+	TeamSplit = false, -- (calculé par le script) vrai quand le jeu a plusieurs équipes Roblox
 	UseTeamColor = true, -- falls back to EnemyColor when the player has no team
 	EnemyColor = Color3.fromRGB(255, 60, 60),
 	FillTransparency = 0.85, -- lighter body fill: less of the screen covered on a phone
@@ -794,8 +795,19 @@ local function colorFor(player)
 	return Config.EnemyColor
 end
 
+-- Coéquipier : même équipe Roblox (seulement quand le jeu a vraiment plusieurs équipes : Config.TeamSplit, tenu à jour
+-- plus bas) ou même groupe / clan (RRParty, RRClan : mêmes attributs que pour le silent aim).
 local function isAlly(player)
-	return localPlayer.Team ~= nil and player.Team == localPlayer.Team
+	if Config.TeamSplit and localPlayer.Team ~= nil and player.Team == localPlayer.Team then
+		return true
+	end
+	for _, name in ipairs(Config.SilentAimFriendAttributes) do
+		local mine = localPlayer:GetAttribute(name)
+		if mine ~= nil and mine ~= "" and mine ~= 0 and mine == player:GetAttribute(name) then
+			return true
+		end
+	end
+	return false
 end
 
 local function setVisible(entry, visible)
@@ -899,7 +911,7 @@ local function updateCornerBox(entry, camera, color)
 		local edge = entry.CardStroke:FindFirstChild("CardEdge")
 		if edge then
 			edge.Rotation = (os.clock() * 150) % 360 -- le dégradé tourne (150°/s), comme le cercle FOV
-			local roleKey = entry.Role == "Police" and "Police" or entry.Role == "Criminal" and "Criminal" or "Civilian"
+			local roleKey = entry.IsAlly and "Ally" or entry.Role == "Police" and "Police" or entry.Role == "Criminal" and "Criminal" or "Civilian"
 			if entry.CardRoleKey ~= roleKey then
 				entry.CardRoleKey = roleKey
 				-- police : bleu ; criminel : rouge ; citoyen (et sans rôle) : violet. Même effet animé pour les trois.
@@ -908,6 +920,8 @@ local function updateCornerBox(entry, camera, color)
 					light, dark = Color3.fromRGB(150, 200, 255), Color3.fromRGB(20, 70, 200)
 				elseif roleKey == "Criminal" then
 					light, dark = Color3.fromRGB(255, 140, 140), Color3.fromRGB(190, 15, 15)
+				elseif roleKey == "Ally" then
+					light, dark = Color3.fromRGB(255, 255, 255), Color3.fromRGB(185, 185, 195) -- coéquipier : blanc
 				end
 				edge.Color = ColorSequence.new({
 					ColorSequenceKeypoint.new(0, light),
@@ -1346,7 +1360,8 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 		if refreshText then
 			entry.Role = Config.ShowPolice and roleOf(player) or nil
 		end
-		local color = entry.Role and Config.RoleColors[entry.Role] or colorFor(player)
+		if refreshText then entry.IsAlly = isAlly(player) end
+		local color = entry.IsAlly and Color3.new(1, 1, 1) or (entry.Role and Config.RoleColors[entry.Role] or colorFor(player))
 		entry.Highlight.FillColor = color
 		entry.Highlight.OutlineColor = color
 		updateCornerBox(entry, camera, color)
@@ -1570,6 +1585,17 @@ do
 			return
 		end
 		sinceCheck = 0
+		-- plusieurs équipes Roblox dans la partie ? (sinon « même équipe » ne voudrait rien dire : tout le monde l'est)
+		local mine, split = localPlayer.Team, false
+		if mine ~= nil then
+			for _, other in ipairs(Players:GetPlayers()) do
+				if other ~= localPlayer and other.Team ~= mine then
+					split = true
+					break
+				end
+			end
+		end
+		Config.TeamSplit = split
 		for player, conns in pairs(playerConnections) do
 			local character = player.Character
 			if character and character.Parent and conns.kick then
@@ -1771,6 +1797,10 @@ local function silentFriendly(player)
 		if mine ~= nil and mine ~= "" and mine ~= 0 and mine == player.GetAttribute(player, name) then
 			return true
 		end
+	end
+	-- même équipe Roblox (seulement si la partie a plusieurs équipes) : jamais visé, ni par l'aimbot ni par le silent aim
+	if Config.TeamSplit and localPlayer.Team ~= nil and player.Team == localPlayer.Team then
+		return true
 	end
 	if Config.SilentAimSkipPolice and localPlayer.GetAttribute(localPlayer, "RRRole") == "Police" then
 		-- as Police: lock Criminals only (other Police and Civilians are left alone)
@@ -3612,6 +3642,7 @@ local function configLoad()
 	end
 	-- options retirées du menu : jamais reprises du fichier (voir plus bas)
 	Config.ShowCard, Config.SelfGhost, Config.StayUpright = true, false, false
+	Config.HideAllies = false -- les coéquipiers s'affichent en blanc, jamais cachés
 	Config.SpinSkin, Config.SpinReal, Config.BlackSkin, Config.MonkeySkin = false, false, false, false
 	quietLog(("[ESP] config: %d saved settings loaded from %s"):format(count, CONFIG_FILE))
 	return true
