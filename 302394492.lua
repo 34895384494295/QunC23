@@ -3609,6 +3609,9 @@ local function configLoad()
 			count += 1
 		end
 	end
+	-- options retirées du menu : jamais reprises du fichier (voir plus bas)
+	Config.ShowCard, Config.SelfGhost, Config.StayUpright = true, false, false
+	Config.SpinSkin, Config.SpinReal, Config.BlackSkin, Config.MonkeySkin = false, false, false, false
 	quietLog(("[ESP] config: %d saved settings loaded from %s"):format(count, CONFIG_FILE))
 	return true
 end
@@ -3620,6 +3623,15 @@ local function configReset()
 end
 
 configLoad() -- before the panel is built, so its rows show the saved values
+-- Options retirées du menu : leur ancienne valeur enregistrée (Mulba_config.json de ce appareil) ne doit plus jamais compter.
+-- Sur téléphone, un ancien « Save config » avec la fiche décochée gardait l'ancien ESP alors que le PC avait le nouveau.
+Config.ShowCard = true
+Config.SelfGhost = false
+Config.StayUpright = false
+Config.SpinSkin = false
+Config.SpinReal = false
+Config.BlackSkin = false
+Config.MonkeySkin = false
 print("[ESP] box : " .. (Config.BoxFixed ~= false and ("taille fixe " .. tostring(Config.EspMobile and Config.BoxFixedMobile or Config.BoxFixedPc) .. " px, la meme de pres comme de loin") or "taille suivant la distance"))
 Config.FreeCam = false -- never start with the camera detached
 
