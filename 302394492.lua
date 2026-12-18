@@ -54,6 +54,7 @@ local Config = {
 	BoxFixedMobile = 37, -- idem sur téléphone
 	BoxScalePc = 1.0, -- PC : 1 = la box épouse le joueur (tête aux pieds, petite marge) ; plus haut = plus grande
 	BoxScaleMobile = 1.0, -- idem sur téléphone -- PC : la box fait ce nombre de fois la taille du perso à l'écran (monte pour agrandir, descend pour réduire)
+	BoxHeightRatioMobile = 0.75, -- idem sur téléphone (1 = comme avant ; plus bas = moins haute)
 	BoxHeightRatio = 0.8, -- hauteur de la box par rapport à avant (1 = comme avant ; plus bas = moins haute, la largeur ne change pas)
 	BoxMinPc = 30, -- PC : hauteur minimale de la box (un joueur très loin garde une petite box lisible)
 	BoxMinMobile = 32, -- idem sur téléphone
@@ -844,7 +845,7 @@ local function updateCornerBox(entry, camera, color)
 			return
 		end
 		-- hauteur = bh x BoxHeightRatio (box moins haute) ; la largeur, elle, garde la taille calculée sur bh (inchangée)
-		h = math.max(8, math.floor(bh * (Config.EspMobile and 1 or (tonumber(Config.BoxHeightRatio) or 0.8)) + 0.5)) -- PC seulement
+		h = math.max(8, math.floor(bh * (Config.EspMobile and (tonumber(Config.BoxHeightRatioMobile) or 0.75) or (tonumber(Config.BoxHeightRatio) or 0.8)) + 0.5))
 		-- rectangle en hauteur ; plus étroit pour les petites boxes (joueurs lointains) : elles se chevauchent moins entre elles
 		w = math.max(3, math.floor(bh * (0.46 + 0.12 * math.clamp((bh - 60) / 100, 0, 1)))) -- 0,46 pour les petites boxes, 0,58 à partir de 160 px (progressif : pas de saut)
 		left = math.floor(p.X - w / 2)
