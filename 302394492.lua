@@ -1,5 +1,19 @@
 -- ESP.lua : ESP (highlight + name/health/distance tag), Car speed, Silent aim, Aimbot, No recoil, Mute gun sounds, Instant reload, Rapid fire, Car color, Instant prompts, Tracer color and Gun sound.
 -- Generic: relies only on Players, Humanoid, Head and VehicleSeat/Seat. No game-specific values.
+-- Lancement automatique : mets ce fichier tel quel dans le dossier "autoexec" de ton exécuteur, il attend la fin du chargement de la
+-- partie (jeu, joueur, interface) avant de démarrer. Lancé à la main depuis le jeu, il démarre tout de suite.
+do
+	if not game:IsLoaded() then
+		game.Loaded:Wait()
+	end
+	local playersService = game:GetService("Players")
+	while not playersService.LocalPlayer do
+		task.wait(0.1)
+	end
+	if os.clock() < 60 then
+		task.wait(3) -- tout début de partie : laisse le jeu finir de charger son interface
+	end
+end
 
 -- Diagnostic de lancement : une notification à l'écran dit que le script démarre, et la première erreur (rouge en console)
 -- des 25 premières secondes s'affiche aussi à l'écran. Si rien ne s'affiche du tout, le script n'a pas pu démarrer.
@@ -34,7 +48,7 @@ local Config = {
 	Enabled = true, -- ESP
 	ToggleKey = Enum.KeyCode.RightShift, -- toggles ESP
 	Intro = true, -- effet de lancement : un contour violet fait le tour de l'écran, puis le menu s'ouvre (false = désactivé)
-	MaxDistance = 1500, -- studs
+	MaxDistance = 5000, -- studs : au-delà, plus d'ESP ni de chams (réglable dans le menu)
 	StreamRadius = 2000, -- téléphone : rayon de chargement demandé (studs)
 	HideAllies = false, -- true : cache les coéquipiers ; false (défaut) : ils s'affichent en blanc
 	TeamSplit = false, -- (calculé par le script) vrai quand le jeu a plusieurs équipes Roblox
@@ -83,6 +97,8 @@ local Config = {
 	},
 	-- Rôles : afficher / cacher chaque groupe + choisir sa couleur (menu ESP). Palette = { clair, foncé } pour l'effet animé.
 	ShowRoleCriminal = true, ShowRoleCivilian = true, ShowRolePolice = true, ShowRoleTeam = true,
+	ShowChams = false, -- chams : le perso est rempli de la couleur de son rôle, visible à travers les murs
+	ChamsFill = 0.1, -- transparence du remplissage des chams (0 = opaque, 1 = invisible)
 	ShowTracer = false, -- ligne du bas de l'écran vers chaque joueur
 	NameTracer = "Role", -- "Role" (couleur du rôle) ou un nom de RolePalette
 	NameHealth = "Vert", -- couleur de la barre de vie
@@ -178,6 +194,8 @@ local Config = {
 	FlyFoot = false, -- vol à pied (Espace / saut = monter, Ctrl gauche = descendre), même vitesse que le vol véhicule
 	FlyFootSpeed = 90, -- studs par seconde
 	FlipSelf = false, -- perso retourné à l'envers pour les autres joueurs ; toi, tu te vois normal (copie locale de ton perso)
+	FlipMaxSpeed = 25, -- plafond de vitesse de ta copie pendant le flip (studs par seconde)
+	FlipSprintMult = 1.85, -- sprint pendant le flip : si le jeu n'accélère pas ton vrai perso, la copie va à (vitesse normale x ceci) tant que Maj / L3 est tenu
 	FlipSpin = true, -- le perso retourné tourne sur lui-même (vu par les autres)
 	FlipSpinSpeed = 16, -- radians par seconde
 	FlipLift = -2.1, -- hauteur du perso à l'envers par rapport à la position debout (négatif = la tête s'enfonce dans le sol, vu par les autres)
@@ -291,6 +309,9 @@ local function clearVisuals(player)
 	end
 	if entry.TracerLine then
 		entry.TracerLine:Destroy()
+	end
+	if entry.ChamsBox then
+		entry.ChamsBox:Destroy()
 	end
 	if entry.Highlight then
 		entry.Highlight:Destroy()
@@ -842,9 +863,10 @@ end
 local function setVisible(entry, visible)
 	local card = Config.ShowCard == true and entry.CardFill ~= nil
 	if not visible and entry.SkelFrame then entry.SkelFrame.Visible = false end
-	entry.Highlight.Enabled = visible and not card
+	entry.Highlight.Enabled = visible and (Config.ShowChams == true or not card)
 	if not visible then entry.CornerBox.Visible = false end
 	if not visible and entry.TracerLine then entry.TracerLine.Visible = false end
+	if not visible and entry.ChamsBox then entry.ChamsBox.Visible = false end
 	entry.Gui.Enabled = visible and not card
 	if not visible then
 		entry.GuiBottom.Visible = false
@@ -1403,8 +1425,44 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			continue
 		end
 		local color = (Config.RolePalette[Config["NameRole" .. grp]] or Config.RolePalette.Violet)[1]
-		entry.Highlight.FillColor = color
-		entry.Highlight.OutlineColor = color
+		if Config.ShowChams then
+			-- chams : tout le perso d'une couleur vive du rôle (rouge criminel, bleu policier...), visible à travers les murs
+			local cpal = Config.RolePalette[Config["NameRole" .. grp]] or Config.RolePalette.Violet
+			local vivid = cpal[2]:Lerp(cpal[1], 0.3)
+			entry.Highlight.FillColor = vivid
+			entry.Highlight.OutlineColor = vivid
+			entry.Highlight.FillTransparency = math.clamp(tonumber(Config.ChamsFill) or 0.1, 0, 1)
+			entry.Highlight.OutlineTransparency = 0
+			-- le jeu ne charge parfois que la racine d'un joueur lointain (le reste de son corps n'existe pas chez toi) : un volume plein
+			-- aux dimensions d'un perso est donc dessiné sur la racine, toujours visible à travers les murs
+			local cbox = entry.ChamsBox
+			if not cbox then
+				cbox = Instance.new("BoxHandleAdornment")
+				cbox.Name = "EspChamsBox"
+				cbox.AlwaysOnTop = true
+				cbox.ZIndex = 1
+				cbox.Size = Vector3.new(3.4, 5.8, 1.8)
+				entry.ChamsBox = cbox
+				print("[ESP] chams : volume cree pour " .. tostring(player.Name))
+			end
+			-- les adornments ne se dessinent que sous workspace (le conteneur caché de l'executor peut les ignorer) : on les met sous la caméra
+			local camParent = workspace.CurrentCamera or workspace
+			if cbox.Parent ~= camParent then cbox.Parent = camParent end
+			if entry.Highlight.Parent ~= camParent and not entry.HlMoved then
+				local okMv = pcall(function() entry.Highlight.Parent = camParent end)
+				entry.HlMoved = okMv
+			end
+			cbox.Adornee = root
+			cbox.Color3 = vivid
+			cbox.Transparency = math.clamp(math.max(tonumber(Config.ChamsFill) or 0.1, 0.2), 0, 1)
+			cbox.Visible = true
+		else
+			entry.Highlight.FillColor = color
+			entry.Highlight.OutlineColor = color
+			entry.Highlight.FillTransparency = Config.FillTransparency
+			entry.Highlight.OutlineTransparency = Config.OutlineTransparency
+			if entry.ChamsBox then entry.ChamsBox.Visible = false end
+		end
 		updateCornerBox(entry, camera, color)
 		-- tracer : ligne du bas de l'écran vers le joueur ; couleur = celle du rôle (« Role ») ou la couleur choisie
 		if Config.ShowTracer then
@@ -3737,6 +3795,7 @@ local function configLoad()
 	Config.ShowCard, Config.SelfGhost, Config.StayUpright = true, false, false
 	Config.HideAllies = false -- les coéquipiers s'affichent en blanc, jamais cachés
 	Config.TankCar = false -- la voiture reste la vraie à l'entrée (le char local se réactive à la main dans le menu)
+	Config.FlyFoot = false -- le fly à pied a été retiré
 	Config.FlyCar = false -- le vol véhicule ne reste jamais activé d'une session à l'autre (il gelait / déplaçait la voiture à chaque montée)
 	Config.SpinSkin, Config.SpinReal, Config.BlackSkin, Config.MonkeySkin = false, false, false, false
 	quietLog(("[ESP] config: %d saved settings loaded from %s"):format(count, CONFIG_FILE))
@@ -4190,6 +4249,9 @@ end
 addTab("ESP")
 addToggle(1, "ESP", "Enabled")
 addToggle(11, "Box", "ShowCornerBox")
+addToggle(14, "Chams", "ShowChams")
+addNumberBox(15, "Chams transparence (0-1)", "ChamsFill")
+addNumberBox(16, "Distance max ESP", "MaxDistance")
 addToggle(12, "Squelette", "ShowSkeleton")
 -- Rôles : une ligne chacun (interrupteur à droite + bouton couleur juste à gauche de l'interrupteur)
 do
@@ -4235,9 +4297,6 @@ do
 end
 addToggle(30, "Voiture = char (local)", "TankCar")
 addToggle(31, "Jeu un peu sombre", "DarkGame")
-addToggle(33, "Fly véhicule", "FlyCar")
-addToggle(36, "Fly à pied", "FlyFoot")
-addToggle(37, "Noclip (fly véhicule + à pied)", "FlyNoclip")
 addToggle(39, "KO : voiture vers moi + fly", "KoCar")
 addToggle(40, "Flip (les autres te voient à l'envers)", "FlipSelf")
 addButton(38, "Scan KO / voiture (copie)", function()
@@ -4317,6 +4376,9 @@ addTab("Car")
 addToggle(1, "Car speed", "CarSpeedEnabled")
 addNumberBox(2, "Car speed value", "CarSpeed")
 addChoice(3, "Car color", "CarColor", { "Off", "Red", "Blue", "Green", "Yellow", "Black", "White", "Pink", "Orange", "Purple" })
+addToggle(4, "Fly véhicule", "FlyCar")
+addNumberBox(5, "Vitesse du fly", "FlyCarSpeed")
+addToggle(6, "Noclip (dans le fly)", "FlyNoclip")
 
 -- Mobile HUD editor: changes only the local appearance/position of existing game GUI buttons.
 -- No input simulation, game remotes, or changes to button actions.
@@ -8629,6 +8691,42 @@ do
 	local active, wasSeat, prevOn = false, false, false
 	local align, attach, clone, cloneHum, cloneHrp, cloneAnimator
 	local baseRotation, spinAngle, hideList, hideAt, animOff, charRef = CFrame.identity, 0, {}, 0, nil, nil
+	local controls, controlsTried = nil, false
+	local baseWalk = 16 -- vitesse de marche normale (WalkSpeed quand Maj n'est pas tenu)
+	-- direction voulue (monde, à plat) : MoveDirection du vrai Humanoid, sinon le vecteur du module de contrôles Roblox (clavier, tactile,
+	-- manette), sinon le stick gauche de la manette lu directement
+	local function moveInput(hum)
+		local v = hum.MoveDirection
+		if v.Magnitude >= 0.05 then return v end
+		local cam = workspace.CurrentCamera
+		if not cam then return v end
+		if not controlsTried then
+			controlsTried = true
+			pcall(function()
+				local module = require(localPlayer:WaitForChild("PlayerScripts", 2):WaitForChild("PlayerModule", 2))
+				controls = module:GetControls()
+			end)
+		end
+		if controls then
+			local ok, mv = pcall(function() return controls:GetMoveVector() end)
+			if ok and mv and mv.Magnitude >= 0.05 then
+				local w = cam.CFrame:VectorToWorldSpace(mv)
+				local flat = Vector3.new(w.X, 0, w.Z)
+				if flat.Magnitude > 0.01 then return flat.Magnitude > 1 and flat.Unit or flat end
+			end
+		end
+		local okPad, states = pcall(function() return UIS:GetGamepadState(Enum.UserInputType.Gamepad1) end)
+		if okPad and states then
+			for _, st in ipairs(states) do
+				if st.KeyCode == Enum.KeyCode.Thumbstick1 and st.Position.Magnitude > 0.15 then
+					local w = cam.CFrame:VectorToWorldSpace(Vector3.new(st.Position.X, 0, -st.Position.Y))
+					local flat = Vector3.new(w.X, 0, w.Z)
+					if flat.Magnitude > 0.01 then return flat.Unit * math.min(st.Position.Magnitude, 1) end
+				end
+			end
+		end
+		return v
+	end
 	local mirrored = {} -- animations jouées par le jeu sur le vrai perso (armes, poses...) : id -> piste de la copie
 	local mirrorAt = 0
 	local lastTry = 0 -- dernier essai de démarrage (un essai par seconde au plus)
@@ -8799,11 +8897,19 @@ do
 		spinRotNow = baseRotation * CFrame.Angles(0, spinAngle, 0)
 		if align and align.Parent == hrp then align.CFrame = spinRotNow end
 		-- toi : tu joues avec ta copie, vraie physique de Humanoid (murs, sol, saut, vitesse du jeu)
-		cloneHum.WalkSpeed, cloneHum.JumpPower, cloneHum.JumpHeight, cloneHum.UseJumpPower = hum.WalkSpeed, hum.JumpPower, hum.JumpHeight, hum.UseJumpPower
-		local md = hum.MoveDirection
+		-- sprint : si le jeu change WalkSpeed sur ton vrai perso, on le suit ; sinon (le jeu ne voit pas de course car le vrai perso
+		-- est figé), Maj / L3 multiplie ta vitesse normale par Config.FlipSprintMult
+		local sprintKey = UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
+			or UIS:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonL3)
+		if not sprintKey then baseWalk = hum.WalkSpeed end
+		local walk = hum.WalkSpeed
+		if sprintKey and walk <= baseWalk * 1.05 then walk = baseWalk * (tonumber(Config.FlipSprintMult) or 1.85) end
+		walk = math.min(walk, tonumber(Config.FlipMaxSpeed) or 25)
+		cloneHum.WalkSpeed, cloneHum.JumpPower, cloneHum.JumpHeight, cloneHum.UseJumpPower = walk, hum.JumpPower, hum.JumpHeight, hum.UseJumpPower
+		local md = moveInput(hum)
 		cloneHum:Move(md, false)
 		-- hum.Jump reste vrai tout seul quand le vrai Humanoid est en PlatformStand : on le consomme
-		local wantJump = UIS:IsKeyDown(Enum.KeyCode.Space)
+		local wantJump = UIS:IsKeyDown(Enum.KeyCode.Space) or UIS:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonA)
 		if hum.Jump then
 			wantJump = true
 			hum.Jump = false
