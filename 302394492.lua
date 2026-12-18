@@ -177,12 +177,16 @@ local Config = {
 	FlyCarSpeed = 90, -- vitesse de vol en studs par seconde
 	FlyFoot = false, -- vol à pied (Espace / saut = monter, Ctrl gauche = descendre), même vitesse que le vol véhicule
 	FlyFootSpeed = 90, -- studs par seconde
+	FlipSelf = false, -- perso retourné à l'envers pour les autres joueurs ; toi, tu te vois normal (copie locale de ton perso)
+	FlipSpin = true, -- le perso retourné tourne sur lui-même (vu par les autres)
+	FlipSpinSpeed = 16, -- radians par seconde
+	FlipLift = -2.1, -- hauteur du perso à l'envers par rapport à la position debout (négatif = la tête s'enfonce dans le sol, vu par les autres)
 	KoCar = false, -- quand tu es KO (attribut RRState = "Knocked") : ta voiture est placée à côté de toi ; une fois assis, le fly véhicule s'active
 	FlyNoclip = true, -- pendant le vol à pied : traverser les murs (collision du perso coupée, côté client)
 	UiMode = "Auto", -- plateforme : Auto (détectée), PC (menu à gauche au milieu) ou Mobile (menu plus petit, au milieu de l'écran) ; même interface
 	MobileScale = nil, -- taille du menu sur mobile (ex. 0.45) ; nil = automatique, plus petit qu'avant
 	CarGalaxy = true, -- la voiture (vraie voiture, ou char/sport/camion dessiné) est recouverte de la texture galaxie
-	TankCar = true, -- quand tu es dans un véhicule, tu le vois comme un char d'assaut (visuel local, le serveur ne reçoit rien)
+	TankCar = false, -- (désactivé par défaut) quand tu es dans un véhicule, tu le vois comme un char d'assaut (visuel local, le serveur ne reçoit rien)
 	StayUpright = false, -- (plus d'option dans le menu) -- ton perso reste droit (pas d'inclinaison de course/saut) : visuel local, le serveur ne reçoit rien
 	-- parties du bundle catalogue "Monkey" (roblox.com/bundles/1600602) : jambe G, torse, bras G, jambe D, bras D, tête dynamique.
 	-- Vide ({}) = corps de singe dessiné par le script.
@@ -3732,6 +3736,8 @@ local function configLoad()
 	-- options retirées du menu : jamais reprises du fichier (voir plus bas)
 	Config.ShowCard, Config.SelfGhost, Config.StayUpright = true, false, false
 	Config.HideAllies = false -- les coéquipiers s'affichent en blanc, jamais cachés
+	Config.TankCar = false -- la voiture reste la vraie à l'entrée (le char local se réactive à la main dans le menu)
+	Config.FlyCar = false -- le vol véhicule ne reste jamais activé d'une session à l'autre (il gelait / déplaçait la voiture à chaque montée)
 	Config.SpinSkin, Config.SpinReal, Config.BlackSkin, Config.MonkeySkin = false, false, false, false
 	quietLog(("[ESP] config: %d saved settings loaded from %s"):format(count, CONFIG_FILE))
 	return true
@@ -4233,6 +4239,7 @@ addToggle(33, "Fly véhicule", "FlyCar")
 addToggle(36, "Fly à pied", "FlyFoot")
 addToggle(37, "Noclip (fly véhicule + à pied)", "FlyNoclip")
 addToggle(39, "KO : voiture vers moi + fly", "KoCar")
+addToggle(40, "Flip (les autres te voient à l'envers)", "FlipSelf")
 addButton(38, "Scan KO / voiture (copie)", function()
 	local lines = {}
 	local function out(text) lines[#lines + 1] = text end
@@ -8457,10 +8464,7 @@ do
 		local vel = dir * speed + Vector3.new(0, up * speed * 0.6, 0)
 		root.AssemblyLinearVelocity = vel
 		root.AssemblyAngularVelocity = Vector3.zero
-		-- la voiture garde un cap stable dans la direction de la caméra (à plat, pas de culbute)
-		if f ~= 0 or r ~= 0 then
-			root.CFrame = CFrame.lookAt(root.Position, root.Position + look)
-		end
+		-- la voiture ne tourne plus avec la caméra : son cap reste celui qu'elle a (rotation annulée plus haut)
 	end
 	table.insert(globalConnections, RunService.Stepped:Connect(fly))
 	table.insert(globalConnections, RunService.Heartbeat:Connect(fly))
@@ -8535,19 +8539,28 @@ end
 -- client : si le serveur ne te rend pas le contrôle de la voiture, les autres ne la voient pas bouger) ; quand tu t'assois dedans
 -- pendant le KO, le fly véhicule s'active. Le jeu garde la main sur l'accès au siège.
 do
-	local wasKo, armed, lastPlace, warned, hadSeat = false, false, 0, false, false
+	local wasKo, armed, lastPlace, warned, hadSeat, autoFly = false, false, 0, false, false, false
 	local function mine(model)
 		local id = tostring(localPlayer.UserId)
 		return tostring(model:GetAttribute("RROwnerId")) == id or tostring(model:GetAttribute("RROwner")) == id
 	end
 	table.insert(globalConnections, RunService.Heartbeat:Connect(function()
-		if not Config.KoCar then wasKo, armed, hadSeat = false, false, false return end
+		if not Config.KoCar then
+			if autoFly then autoFly, Config.FlyCar = false, false end
+			wasKo, armed, hadSeat = false, false, false
+			return
+		end
 		local character = localPlayer.Character
 		local hum = character and character:FindFirstChildOfClass("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		if not hum or not root then return end
 		local ko = character:GetAttribute("RRState") == "Knocked"
-		if not ko then wasKo, armed, hadSeat = false, false, false return end
+		if not ko then
+			-- KO fini : le vol véhicule démarré par cette option est coupé, la voiture redevient normale
+			if autoFly then autoFly, Config.FlyCar = false, false end
+			wasKo, armed, hadSeat = false, false, false
+			return
+		end
 		if not wasKo then
 			wasKo, armed, warned, hadSeat = true, true, false, false
 		end
@@ -8556,7 +8569,8 @@ do
 			hadSeat = true
 			if armed then
 				armed = false
-				Config.FlyCar = true -- assis pendant le KO : le vol du véhicule démarre
+				if not Config.FlyCar then autoFly = true end
+				Config.FlyCar = true -- assis pendant le KO : le vol du véhicule démarre (coupé à la fin du KO)
 				print("[ESP] KO : fly vehicule active")
 			end
 			return
@@ -8601,6 +8615,308 @@ do
 				hum.Sit = true
 			end
 			print("[ESP] KO : tentative de monter dans " .. best.Name)
+		end
+	end))
+end
+
+-- Flip : ton vrai perso (celui que les autres voient) est retourné à l'envers, relevé de Config.FlipLift, et tourne sur lui-même ;
+-- toi, tu vois une copie locale de ton perso, debout, à l'endroit où tu serais, et la caméra la suit. Ton vrai perso est invisible
+-- chez toi seulement. Le serveur / le jeu peut te recaler ou refuser l'orientation : rien ici ne le cache ni ne le contourne.
+-- Le flip s'arrête quand tu t'assois dans un véhicule et repart quand tu en sors.
+do
+	local buildFlip = function() -- (fonction à part : ses variables ne comptent pas dans la limite de 200 locals du fichier)
+	local UIS = game:GetService("UserInputService")
+	local active, wasSeat, prevOn = false, false, false
+	local align, attach, clone, cloneHum, cloneHrp, cloneAnimator
+	local baseRotation, spinAngle, hideList, hideAt, animOff, charRef = CFrame.identity, 0, {}, 0, nil, nil
+	local mirrored = {} -- animations jouées par le jeu sur le vrai perso (armes, poses...) : id -> piste de la copie
+	local mirrorAt = 0
+	local lastTry = 0 -- dernier essai de démarrage (un essai par seconde au plus)
+	local tracks, curTrack, curKey = {}, nil, nil
+	local ghosted, spinRotNow = {}, CFrame.identity -- pièces du vrai perso dont la collision est coupée pendant le flip ; rotation à l'envers + tour actuelle
+	local function playKey(key, speed)
+		local track = tracks[key]
+		if not track then return end
+		if curKey ~= key then
+			if curTrack then pcall(function() curTrack:Stop(0.12) end) end
+			curTrack, curKey = track, key
+			pcall(function() track:Play(0.12) end)
+		end
+		if speed then pcall(function() track:AdjustSpeed(speed) end) end
+	end
+	local function stop()
+		local wasActive = active
+		active = false
+		if align then pcall(function() align:Destroy() end) align = nil end
+		if attach then pcall(function() attach:Destroy() end) attach = nil end
+		for _, part in ipairs(hideList) do pcall(function() part.LocalTransparencyModifier = 0 end) end
+		hideList = {}
+		for part in pairs(ghosted) do pcall(function() part.CanCollide = true end) ghosted[part] = nil end
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local camera = workspace.CurrentCamera
+		local landing = cloneHrp and cloneHrp.Parent and cloneHrp.CFrame or nil -- où ta copie jouable se trouve : ton vrai perso y est remis debout
+		if camera and hum and cloneHum and camera.CameraSubject == cloneHum then camera.CameraSubject = hum end
+		if clone then pcall(function() clone:Destroy() end) end
+		clone, cloneHum, cloneHrp, cloneAnimator, tracks, curTrack, curKey, mirrored = nil, nil, nil, nil, {}, nil, nil, {}
+		if wasActive then
+			if hum then hum.AutoRotate = true hum.PlatformStand = false end
+			-- assis dans une voiture : on ne touche ni à la position ni à la vitesse (le perso fait partie de la voiture, la bouger la déplacerait)
+			if hrp and not (hum and hum.SeatPart) then
+				if landing then
+					local _, ry = landing:ToOrientation()
+					hrp.CFrame = CFrame.new(landing.Position) * CFrame.Angles(0, ry, 0)
+				end
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end
+			local animate = char and char:FindFirstChild("Animate")
+			if animate and animOff ~= nil then animate.Disabled = animOff end
+		end
+	end
+	shared.WrenchEspFlipRestore = stop
+	local function start()
+		if active then return end
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local camera = workspace.CurrentCamera
+		if not hum or not hrp or hum.SeatPart or hum.Health <= 0 or not camera then return end
+		charRef = char
+		-- animations du jeu (script Animate) : lues sur le vrai perso avant de le figer
+		local animate = char:FindFirstChild("Animate")
+		local ids = {}
+		for _, key in ipairs({ "idle", "walk", "run", "jump", "fall" }) do
+			local folder = animate and animate:FindFirstChild(key)
+			local anim = folder and folder:FindFirstChildWhichIsA("Animation")
+			if anim then ids[key] = anim end
+		end
+		-- ids de secours (animations R15 par défaut de Roblox) si le script Animate n'est pas lisible : non vérifiés sur ce jeu
+		local DEFAULTS = { idle = "rbxassetid://507766666", walk = "rbxassetid://507777826", run = "rbxassetid://507767714", jump = "rbxassetid://507765000", fall = "rbxassetid://507767968" }
+		-- copie jouable : un vrai perso local (physique, collisions, saut normaux), sans scripts, que tu pilotes à la place du vrai
+		local oldArch = char.Archivable
+		char.Archivable = true
+		local okClone, copy = pcall(function() return char:Clone() end)
+		char.Archivable = oldArch
+		if not okClone or not copy then return end
+		for _, d in ipairs(copy:GetDescendants()) do
+			if d:IsA("LuaSourceContainer") then
+				d:Destroy()
+			elseif d:IsA("BasePart") then
+				d.LocalTransparencyModifier = 0
+				d.Anchored = false
+			end
+		end
+		local chrp = copy:FindFirstChild("HumanoidRootPart")
+		local ch = copy:FindFirstChildOfClass("Humanoid")
+		if not chrp or not ch then copy:Destroy() return end
+		copy.Name = "WrenchFlipClone"
+		ch.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		ch.BreakJointsOnDeath = false
+		ch.RequiresNeck = false
+		ch.AutoRotate = true
+		ch.PlatformStand = false
+		ch.WalkSpeed, ch.JumpPower, ch.JumpHeight, ch.UseJumpPower = hum.WalkSpeed, hum.JumpPower, hum.JumpHeight, hum.UseJumpPower
+		copy.PrimaryPart = chrp
+		copy:PivotTo(hrp.CFrame)
+		copy.Parent = workspace
+		clone, cloneHum, cloneHrp = copy, ch, chrp
+		cloneAnimator = ch:FindFirstChildOfClass("Animator")
+		if not cloneAnimator then
+			cloneAnimator = Instance.new("Animator")
+			cloneAnimator.Parent = ch
+		end
+		tracks, curTrack, curKey = {}, nil, nil
+		for key, fallback in pairs(DEFAULTS) do
+			local anim = ids[key]
+			if not anim then
+				anim = Instance.new("Animation")
+				anim.AnimationId = fallback
+			end
+			local okTrack, track = pcall(function() return cloneAnimator:LoadAnimation(anim) end)
+			if okTrack and track then
+				track.Looped = key ~= "jump"
+				tracks[key] = track
+			end
+		end
+		mirrored = {}
+		playKey("idle")
+		-- vrai perso (celui que voient les autres) : à l'envers, animations coupées, il suit ta copie
+		active = true
+		if animate then animOff = animate.Disabled animate.Disabled = true end
+		local animator = hum:FindFirstChildOfClass("Animator")
+		if animator then for _, track in ipairs(animator:GetPlayingAnimationTracks()) do pcall(function() track:Stop(0) end) end end
+		hum.AutoRotate = false
+		baseRotation = hrp.CFrame.Rotation * CFrame.Angles(math.rad(180), 0, 0)
+		attach = Instance.new("Attachment")
+		attach.Name = "WrenchFlipAttachment"
+		attach.Parent = hrp
+		align = Instance.new("AlignOrientation")
+		align.Name = "WrenchFlipAlign"
+		align.Mode = Enum.OrientationAlignmentMode.OneAttachment
+		align.Attachment0 = attach
+		align.RigidityEnabled = true
+		align.MaxTorque = math.huge
+		align.Responsiveness = 200
+		align.CFrame = baseRotation
+		align.Parent = hrp
+		spinAngle = 0
+		camera.CameraSubject = ch -- la caméra suit ta copie
+	end
+	table.insert(globalConnections, RunService.Heartbeat:Connect(function(dt)
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if active and (char ~= charRef or not hum or not hrp or hum.Health <= 0 or not clone or not clone.Parent) then stop() end
+		local on = Config.FlipSelf == true and not Config.FlyFoot
+		if not on then
+			if active then stop() end
+			prevOn, wasSeat = false, false
+			return
+		end
+		if not hum or not hrp then return end
+		if hum.SeatPart or (hum.Sit and active) then
+			if active then stop() end
+			wasSeat, prevOn = true, true
+			return
+		end
+		if not active and os.clock() - lastTry > 1 then
+			lastTry = os.clock()
+			local okStart, errStart = pcall(start)
+			if not okStart then
+				warn("[ESP] flip : demarrage impossible : " .. tostring(errStart))
+			elseif active then
+				print("[ESP] flip : actif (les autres te voient a l'envers)")
+			end
+		end
+		wasSeat, prevOn = false, true
+		if not active or not cloneHum or not cloneHrp then return end
+		if hum.AutoRotate then hum.AutoRotate = false end
+		if not hum.PlatformStand then hum.PlatformStand = true end
+		-- ce que les autres voient : à l'envers + tour sur lui-même
+		spinAngle = spinAngle + (Config.FlipSpin and dt * (tonumber(Config.FlipSpinSpeed) or 16) or 0)
+		spinRotNow = baseRotation * CFrame.Angles(0, spinAngle, 0)
+		if align and align.Parent == hrp then align.CFrame = spinRotNow end
+		-- toi : tu joues avec ta copie, vraie physique de Humanoid (murs, sol, saut, vitesse du jeu)
+		cloneHum.WalkSpeed, cloneHum.JumpPower, cloneHum.JumpHeight, cloneHum.UseJumpPower = hum.WalkSpeed, hum.JumpPower, hum.JumpHeight, hum.UseJumpPower
+		local md = hum.MoveDirection
+		cloneHum:Move(md, false)
+		-- hum.Jump reste vrai tout seul quand le vrai Humanoid est en PlatformStand : on le consomme
+		local wantJump = UIS:IsKeyDown(Enum.KeyCode.Space)
+		if hum.Jump then
+			wantJump = true
+			hum.Jump = false
+		end
+		cloneHum.Jump = wantJump
+		-- animations de la copie d'après son état réel
+		local state = cloneHum:GetState()
+		local flat = Vector3.new(cloneHrp.AssemblyLinearVelocity.X, 0, cloneHrp.AssemblyLinearVelocity.Z).Magnitude
+		if state == Enum.HumanoidStateType.Jumping then
+			playKey("jump")
+		elseif state == Enum.HumanoidStateType.Freefall then
+			playKey("fall")
+		elseif flat > 0.75 then
+			playKey(tracks.walk and "walk" or "run", flat / 16)
+		else
+			playKey("idle")
+		end
+		-- animations jouées par le jeu sur ton vrai perso (arme en main, poses...) : reprises sur la copie, pour que tu te voies comme d'habitude
+		if os.clock() - mirrorAt > 0.15 and cloneAnimator then
+			mirrorAt = os.clock()
+			local animator = hum:FindFirstChildOfClass("Animator")
+			local seen = {}
+			for _, track in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do
+				local anim = track.Animation
+				local id = anim and anim.AnimationId
+				if id and id ~= "" then
+					seen[id] = true
+					local mine = mirrored[id]
+					if not mine then
+						local okLoad, loaded = pcall(function() return cloneAnimator:LoadAnimation(anim) end)
+						if okLoad and loaded then
+							loaded.Priority = track.Priority
+							loaded.Looped = track.Looped
+							mirrored[id] = loaded
+							mine = loaded
+							pcall(function() loaded:Play(0.1, math.max(track.WeightCurrent, 0.01), track.Speed) end)
+						end
+					elseif not mine.IsPlaying then
+						pcall(function() mine:Play(0.1, math.max(track.WeightCurrent, 0.01), track.Speed) end)
+					end
+				end
+			end
+			for id, mine in pairs(mirrored) do
+				if not seen[id] then
+					pcall(function() mine:Stop(0.1) end)
+					mirrored[id] = nil
+				end
+			end
+		end
+	end))
+	-- pose du vrai perso : à l'envers + tour, sous la copie (Config.FlipLift), réécrite à chaque étape de la frame (le tour ne s'arrête plus)
+	local function applyPuppet()
+		if not active or not cloneHrp or not cloneHrp.Parent then return end
+		local char = localPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local hum2 = char and char:FindFirstChildOfClass("Humanoid")
+		if not hrp or (hum2 and (hum2.SeatPart or hum2.Sit)) then return end -- dans une voiture : le flip ne touche à rien
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("BasePart") and d.CanCollide then
+				ghosted[d] = true
+				d.CanCollide = false
+			end
+		end
+		hrp.CFrame = CFrame.new(cloneHrp.Position + Vector3.new(0, tonumber(Config.FlipLift) or -2.1, 0)) * spinRotNow
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	end
+	table.insert(globalConnections, RunService.Stepped:Connect(applyPuppet))
+	table.insert(globalConnections, RunService.Heartbeat:Connect(applyPuppet))
+	-- à chaque image : vrai perso invisible chez toi
+	table.insert(globalConnections, RunService.RenderStepped:Connect(function()
+		if not active then return end
+		applyPuppet()
+		local char = localPlayer.Character
+		if not char then return end
+		local now = os.clock()
+		if now - hideAt > 1 then
+			hideAt = now
+			hideList = {}
+			for _, d in ipairs(char:GetDescendants()) do
+				if d:IsA("BasePart") then hideList[#hideList + 1] = d end
+			end
+		end
+		for _, part in ipairs(hideList) do part.LocalTransparencyModifier = 1 end
+	end))
+	end
+	buildFlip()
+end
+
+-- Flip, spin et voiture : assis dans un véhicule, les options Flip et spin (tour du perso) sont coupées ; quand tu descends, elles
+-- reprennent la valeur qu'elles avaient en montant. (Ce qui est activé à la main pendant que tu es assis démarre à ta sortie.)
+do
+	local saved = nil
+	local KEYS = { "FlipSelf", "FlipSpin", "SpinSkin", "SpinReal" }
+	table.insert(globalConnections, RunService.Heartbeat:Connect(function()
+		local character = localPlayer.Character
+		local hum = character and character:FindFirstChildOfClass("Humanoid")
+		local seated = hum ~= nil and hum.SeatPart ~= nil
+		if seated then
+			if not saved then saved = {} end
+			for _, key in ipairs(KEYS) do
+				if Config[key] then
+					saved[key] = true
+					Config[key] = false
+				elseif saved[key] == nil then
+					saved[key] = false
+				end
+			end
+		elseif saved then
+			for key, value in pairs(saved) do
+				if value then Config[key] = true end
+			end
+			saved = nil
 		end
 	end))
 end
@@ -8713,7 +9029,7 @@ unload = function()
 		if not ok then warn("[ESP] unload (" .. name .. ") : " .. tostring(err)) end
 	end
 	for _, key in ipairs({ "WrenchEspCarGalaxyRestore", "WrenchEspSkyRestore", "WrenchEspCarSoundRestore", "WrenchEspDarkRestore",
-		"WrenchEspBlackRestore", "WrenchEspTankRestore", "WrenchEspMonkeyRestore", "WrenchEspSpinRestore", "WrenchEspFlyRestore", "WrenchEspCarFlyRestore" }) do
+		"WrenchEspBlackRestore", "WrenchEspTankRestore", "WrenchEspMonkeyRestore", "WrenchEspSpinRestore", "WrenchEspFlyRestore", "WrenchEspCarFlyRestore", "WrenchEspFlipRestore" }) do
 		if shared[key] then safe(key, shared[key]) shared[key] = nil end
 	end
 	safe("unbind upright", RunService.UnbindFromRenderStep, RunService, "WrenchEspUpright")
