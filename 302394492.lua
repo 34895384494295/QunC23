@@ -24,9 +24,13 @@ local Config = {
 	ShowCornerBox = true,
 	ShowSkeleton = true, -- squelette dessiné sur le corps (os reliés, couleur du rôle)
 	ShowCardIcon = true, -- pictogramme avec gilet au centre de la fiche
-	BoxHeight = 150, -- hauteur fixe de la box ESP à l'écran sur PC, en pixels (ne change jamais avec la distance)
+	BoxFixed = true, -- true : la box garde TOUJOURS la même taille à l'écran (de près comme de loin) ; false : elle grossit de près et rétrécit de loin
+	BoxFixedPc = 200, -- hauteur de la box en pixels sur PC quand BoxFixed = true
+	BoxFixedMobile = 80, -- idem sur téléphone
+	BoxScalePc = 2.5, -- PC : la box fait ce nombre de fois la taille du perso à l'écran (monte pour agrandir, descend pour réduire)
+	BoxHeight = 500, -- hauteur MAXIMALE de la box ESP sur PC, en pixels (de loin elle suit la taille du perso, de près elle ne dépasse pas ça)
 	BoxHeightMobile = 70, -- idem sur téléphone
-	ShowCard = true, -- fiche joueur : REMPLACE l'ancien ESP (surbrillance, nom, distance, icônes, inventaire) ; décocher pour le retrouver : cadre plein, [RÔLE] [état] au-dessus, arme en dessous, pictogramme au centre
+	ShowCard = true, -- (toujours actif, plus d'option dans le menu) fiche joueur : REMPLACE l'ancien ESP (surbrillance, nom, distance, icônes, inventaire) ; décocher pour le retrouver : cadre plein, [RÔLE] [état] au-dessus, arme en dessous, pictogramme au centre
 	ShowDistance = true,
 	TextUpdateInterval = 0.1, -- seconds
 	TagTextSize = 9, -- pixels: size of the ESP name text (mobile size; was 11)
@@ -43,7 +47,7 @@ local Config = {
 	RoleColors = {
 		Police = Color3.fromRGB(60, 130, 255),
 		Criminal = Color3.fromRGB(255, 60, 60),
-		Civilian = Color3.fromRGB(60, 220, 90),
+		Civilian = Color3.fromRGB(175, 70, 255), -- citoyen : violet (celui de base)
 	},
 	ShowWeapon = true, -- weapon icons (primary + secondary, from the RREq_weapon_0 / _1 attributes) under the distance
 	ShowInventory = true, -- inventory centred beneath the equipped weapon icons
@@ -106,7 +110,7 @@ local Config = {
 	-- Si l'asset ne se charge pas : les 6 ids d'images des faces du ciel (dans Studio : sélectionner le Sky > Properties > Skybox*).
 	-- Quand les 6 sont renseignés (> 0), le script construit le ciel directement avec eux.
 	SkyFaces = { Bk = 0, Dn = 0, Ft = 0, Lf = 0, Rt = 0, Up = 0 },
-	SpinSkin = true, -- ton perso tourne sur lui-même à l'écran (visuel local, ta direction réelle ne change pas)
+	SpinSkin = false, -- (plus d'option dans le menu : coupé) -- ton perso tourne sur lui-même à l'écran (visuel local, ta direction réelle ne change pas)
 	SpinReal = false, -- le spin tourne ton vrai corps (HumanoidRootPart) : les autres joueurs le voient, mais ta direction change aussi
 	SpinStopAnims = true, -- pendant le spin, coupe les animations jouées sur ton perso (sinon une animation de caméra/visée remet le corps droit, seul le sac tourne)
 	SpinOnlyIdle = true, -- le vrai spin ne tourne que quand tu ne marches pas : en marchant, le serveur te recale en arrière
@@ -122,7 +126,7 @@ local Config = {
 	MobileScale = nil, -- taille du menu sur mobile (ex. 0.45) ; nil = automatique, plus petit qu'avant
 	CarGalaxy = true, -- la voiture (vraie voiture, ou char/sport/camion dessiné) est recouverte de la texture galaxie
 	TankCar = true, -- quand tu es dans un véhicule, tu le vois comme un char d'assaut (visuel local, le serveur ne reçoit rien)
-	StayUpright = false, -- ton perso reste droit (pas d'inclinaison de course/saut) : visuel local, le serveur ne reçoit rien
+	StayUpright = false, -- (plus d'option dans le menu) -- ton perso reste droit (pas d'inclinaison de course/saut) : visuel local, le serveur ne reçoit rien
 	-- parties du bundle catalogue "Monkey" (roblox.com/bundles/1600602) : jambe G, torse, bras G, jambe D, bras D, tête dynamique.
 	-- Vide ({}) = corps de singe dessiné par le script.
 	PigeonSuitId = 81740219970457, -- "Streetwear Drip Pigeon Suit" (catalogue Roblox) : prioritaire sur le singe ; 0 = singe
@@ -132,10 +136,10 @@ local Config = {
 	GalaxyHideAccessories = true, -- skin Galaxy : casque, cheveux et accessoires cachés chez toi (ils faisaient des blocs)
 	GalaxyOnlyBody = true, -- skin Galaxy : seul le corps est visible (gilet, plaques, sac et objets collés au perso cachés chez toi)
 	GalaxyTextureId = 0, -- (facultatif) id d'une image de galaxie déjà envoyée sur Roblox ; 0 = image intégrée au script
-	BlackSkin = true, -- ton skin entier passe au noir (local) : un Highlight noir opaque recouvre ton perso
+	BlackSkin = false, -- (plus d'option dans le menu : coupé) -- ton skin entier passe au noir (local) : un Highlight noir opaque recouvre ton perso
 	BodySkin = "Normal", -- corps vu chez toi (local) : Normal ou Femme (bundle Roblox "Woman") ; le skin Galaxy se pose par-dessus
 	MonkeySkin = false, -- skin de singe original, local (fourrure brune, museau, oreilles, queue) : appliqué dès le lancement
-	SelfGhost = false, -- rend ton propre perso transparent avec une teinte violet/noir (visible seulement chez toi)
+	SelfGhost = false, -- (plus d'option dans le menu) -- rend ton propre perso transparent avec une teinte violet/noir (visible seulement chez toi)
 	CustomFov = true, -- sets the game camera FOV (local only)
 	GameFov = 120, -- degrees, 1 to 120 (Roblox's normal is 70)
 	GunSound = "Osu", -- Off or a preset of GUN_SOUNDS: plays on each shot (local only)
@@ -394,7 +398,15 @@ local function buildVisuals(player, character)
 	cardName.Font = Enum.Font.GothamBold
 	cardName.TextSize = Config.EspPixel(7)
 	cardName.TextStrokeTransparency = 0.3
-	cardName.TextColor3 = Color3.fromRGB(185, 90, 255)
+	cardName.TextColor3 = Color3.new(1, 1, 1) -- la couleur vient du dégradé animé (selon le rôle), comme la box
+	local nameEdge = Instance.new("UIGradient")
+	nameEdge.Name = "NameEdge"
+	nameEdge.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(215, 140, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(110, 35, 200)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(215, 140, 255)),
+	})
+	nameEdge.Parent = cardName
 	cardName.Text = ""
 	cardName.Visible = false
 	cardName.Parent = cornerBox
@@ -708,11 +720,28 @@ local function updateCornerBox(entry, camera, color)
 	local card = Config.ShowCard == true and entry.CardFill ~= nil
 	local left, top, w, h
 	if card then
-		-- fiche : taille FIXE à l'écran (ne grossit ni ne rétrécit avec la distance), centrée sur le perso.
+		-- fiche : box centrée sur le perso, à la taille réelle du perso (plafonnée).
 		-- Seul le centre du perso est projeté : plus de box qui disparaît quand un coin de ses dimensions passe derrière la caméra.
-		local p = camera:WorldToViewportPoint(entry.Root.Position)
-		local bh = math.max(8, math.floor(Config.EspMobile and (tonumber(Config.BoxHeightMobile) or 70) or (tonumber(Config.BoxHeight) or 150)))
+		if not Config.ShowCornerBox then
+			box.Visible = false
+			entry.GuiBottom.Visible = false
+			entry.GuiInv.Visible = false
+			return
+		end
+		local rootPos = entry.Root.Position
+		local p = camera:WorldToViewportPoint(rootPos)
 		local view = camera.ViewportSize
+		-- Hauteur = taille réelle du perso à l'écran (tête -> pieds), mais jamais au-dessus d'un plafond fixe :
+		-- la box suit le perso de loin et ne devient jamais énorme de près (BoxHeight / BoxHeightMobile = plafond, en pixels).
+		local maxH = math.max(12, math.floor(Config.EspMobile and (tonumber(Config.BoxHeightMobile) or 70) or (tonumber(Config.BoxHeight) or 150)))
+		local bh = maxH
+		local topP = camera:WorldToViewportPoint(rootPos + Vector3.new(0, 3.2, 0))
+		local botP = camera:WorldToViewportPoint(rootPos - Vector3.new(0, 3.4, 0))
+		if Config.BoxFixed ~= false then
+			bh = math.max(12, math.floor(Config.EspMobile and (tonumber(Config.BoxFixedMobile) or 80) or (tonumber(Config.BoxFixedPc) or 200)))
+		elseif topP.Z > 0.05 and botP.Z > 0.05 then
+			bh = math.clamp(math.floor(math.abs(botP.Y - topP.Y) * (Config.EspMobile and 1 or (tonumber(Config.BoxScalePc) or 1.9)) + 0.5), 14, maxH) -- PC : multiplicateur de la taille du perso
+		end
 		if p.Z <= 0.05 or p.X < -bh or p.Y < -bh or p.X > view.X + bh or p.Y > view.Y + bh then
 			box.Visible = false
 			entry.GuiBottom.Visible = false
@@ -770,7 +799,37 @@ local function updateCornerBox(entry, camera, color)
 	entry.CardWeapon.Visible = card and entry.CardWeapon.Text ~= ""
 	if card then
 		local edge = entry.CardStroke:FindFirstChild("CardEdge")
-		if edge then edge.Rotation = (os.clock() * 150) % 360 end -- le dégradé tourne (150°/s), comme le cercle FOV
+		if edge then
+			edge.Rotation = (os.clock() * 150) % 360 -- le dégradé tourne (150°/s), comme le cercle FOV
+			local roleKey = entry.Role == "Police" and "Police" or entry.Role == "Criminal" and "Criminal" or "Civilian"
+			if entry.CardRoleKey ~= roleKey then
+				entry.CardRoleKey = roleKey
+				-- police : bleu ; criminel : rouge ; citoyen (et sans rôle) : violet. Même effet animé pour les trois.
+				local light, dark = Color3.fromRGB(215, 140, 255), Color3.fromRGB(110, 35, 200)
+				if roleKey == "Police" then
+					light, dark = Color3.fromRGB(150, 200, 255), Color3.fromRGB(20, 70, 200)
+				elseif roleKey == "Criminal" then
+					light, dark = Color3.fromRGB(255, 140, 140), Color3.fromRGB(190, 15, 15)
+				end
+				edge.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, light),
+					ColorSequenceKeypoint.new(0.5, dark),
+					ColorSequenceKeypoint.new(1, light),
+				})
+				-- même couleur et même effet pour le pseudo (milieu un peu éclairci pour rester lisible)
+				local nameEdge = entry.CardName:FindFirstChild("NameEdge")
+				if nameEdge then
+					local mid = dark:Lerp(light, 0.35)
+					nameEdge.Color = ColorSequence.new({
+						ColorSequenceKeypoint.new(0, light),
+						ColorSequenceKeypoint.new(0.5, mid),
+						ColorSequenceKeypoint.new(1, light),
+					})
+				end
+			end
+			local nameEdge = entry.CardName:FindFirstChild("NameEdge")
+			if nameEdge then nameEdge.Rotation = edge.Rotation end
+		end
 		if entry.CardColor ~= color then
 			entry.CardColor = color
 			entry.CardStroke.Color = Color3.new(1, 1, 1)
@@ -3790,21 +3849,10 @@ end
 addTab("ESP")
 addToggle(1, "ESP", "Enabled")
 addToggle(2, "Inventory", "ShowInventory")
-addToggle(3, "Corner box", "ShowCornerBox")
-addToggle(4, "Fiche joueur (remplace l'ancien ESP)", "ShowCard")
+addToggle(3, "Box", "ShowCornerBox")
 addToggle(5, "Squelette", "ShowSkeleton")
-addToggle(6, "Pictogramme gilet (fiche)", "ShowCardIcon")
-addToggle(7, "Mon perso transparent", "SelfGhost")
-addToggle(8, "Perso droit (course/saut)", "StayUpright")
-addToggle(9, "Skin local (costume pigeon)", "MonkeySkin")
 addToggle(10, "Voiture = char (local)", "TankCar")
-addToggle(11, "Skin couleur (local)", "BlackSkin")
-addChoice(19, "Couleur du skin", "SkinColor", { "Galaxy", "Nébuleuse", "Noir", "Violet", "Rouge", "Bleu", "Vert", "Blanc", "Or", "Rose", "Arc-en-ciel" })
 addToggle(12, "Jeu un peu sombre", "DarkGame")
-addToggle(13, "Perso en spin (local)", "SpinSkin")
-addToggle(14, "Spin visible par tous (vrai corps)", "SpinReal")
-addToggle(15, "Spin : couper les animations", "SpinStopAnims")
-addToggle(16, "Spin : seulement à l'arrêt", "SpinOnlyIdle")
 addToggle(18, "Fly véhicule", "FlyCar")
 addToggle(21, "Véhicule galaxy", "CarGalaxy")
 addChoice(20, "Corps du perso", "BodySkin", { "Normal", "Femme" })
@@ -4135,6 +4183,12 @@ local hudOk, hudErr = pcall(function()
 
 	local function restoreAll()
 		for obj in pairs(saved) do restore(obj) end
+		-- aussi les réglages mémorisés (fichier chargé) des boutons qui n'existent pas en ce moment : sinon ils se
+		-- ré-appliquaient tout seuls quand le bouton réapparaissait, et le reset ne servait à rien
+		for path in pairs(layoutSaved) do
+			if path ~= "__locked" then layoutSaved[path] = nil end
+		end
+		table.clear(layoutNames)
 	end
 
 	local function closeEditor()
@@ -4327,9 +4381,12 @@ local hudOk, hudErr = pcall(function()
 					end
 				end
 				if fixed then
-					if now - (state.window or 0) > 1 then state.window, state.fixes = now, 0 end
+					-- le jeu défait notre réglage à chaque image pendant longtemps = il gère lui-même cet élément. Seuil large
+					-- (400 corrections en 10 s) : avant, 12 en 1 s suffisaient, et un bouton tenu appuyé (tir, saut) était
+					-- « rendu au jeu », donc remis à sa place d'origine tout seul.
+					if now - (state.window or 0) > 10 then state.window, state.fixes = now, 0 end
 					state.fixes = (state.fixes or 0) + 1
-					if state.fixes > 12 then giveBack(obj, state) end
+					if state.fixes > 400 then giveBack(obj, state) end
 				end
 			end
 		end
