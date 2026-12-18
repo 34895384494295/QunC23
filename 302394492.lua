@@ -83,6 +83,8 @@ local Config = {
 	},
 	-- Rôles : afficher / cacher chaque groupe + choisir sa couleur (menu ESP). Palette = { clair, foncé } pour l'effet animé.
 	ShowRoleCriminal = true, ShowRoleCivilian = true, ShowRolePolice = true, ShowRoleTeam = true,
+	ShowTracer = false, -- ligne du bas de l'écran vers chaque joueur
+	NameTracer = "Role", -- "Role" (couleur du rôle) ou un nom de RolePalette
 	NameHealth = "Vert", -- couleur de la barre de vie
 	NameRoleCriminal = "Rouge", NameRoleCivilian = "Violet", NameRolePolice = "Bleu", NameRoleTeam = "Blanc",
 	RolePalette = {
@@ -97,7 +99,7 @@ local Config = {
 		Blanc = { Color3.fromRGB(255, 255, 255), Color3.fromRGB(95, 105, 130) },
 	},
 	ShowWeapon = true, -- weapon icons (primary + secondary, from the RREq_weapon_0 / _1 attributes) under the distance
-	ShowInventory = true, -- inventory centred beneath the equipped weapon icons
+	ShowInventory = false, -- (option retirée du menu) inventory centred beneath the equipped weapon icons
 	InventoryMaxItems = 12, -- most different items drawn
 	MoneyItemsScale = 0.4, -- multiplicateur de la part « objets » de l'estimation (1 = valeur brute du jeu, plus bas = estimation plus basse)
 	MoneyIncludeItems = true, -- true : estimation = argent liquide + valeur des objets de l'inventaire (approximatif) ; false : argent liquide seulement (exact, mais rien d'affiché si le joueur n'a pas de liquide)
@@ -282,6 +284,9 @@ local function clearVisuals(player)
 	entries[player] = nil
 	if entry.CornerBox then
 		entry.CornerBox:Destroy()
+	end
+	if entry.TracerLine then
+		entry.TracerLine:Destroy()
 	end
 	if entry.Highlight then
 		entry.Highlight:Destroy()
@@ -835,6 +840,7 @@ local function setVisible(entry, visible)
 	if not visible and entry.SkelFrame then entry.SkelFrame.Visible = false end
 	entry.Highlight.Enabled = visible and not card
 	if not visible then entry.CornerBox.Visible = false end
+	if not visible and entry.TracerLine then entry.TracerLine.Visible = false end
 	entry.Gui.Enabled = visible and not card
 	if not visible then
 		entry.GuiBottom.Visible = false
@@ -850,12 +856,6 @@ local function updateCornerBox(entry, camera, color)
 	if card then
 		-- fiche : box centrée sur le perso, à la taille réelle du perso (plafonnée).
 		-- Seul le centre du perso est projeté : plus de box qui disparaît quand un coin de ses dimensions passe derrière la caméra.
-		if not Config.ShowCornerBox then
-			box.Visible = false
-			entry.GuiBottom.Visible = false
-			entry.GuiInv.Visible = false
-			return
-		end
 		local rootPos = entry.Root.Position
 		local p = camera:WorldToViewportPoint(rootPos)
 		local view = camera.ViewportSize
@@ -1053,6 +1053,8 @@ local function updateCornerBox(entry, camera, color)
 			end
 		end
 		box.Visible = true
+		-- option « Box » : coupée, seul le cadre (contour) disparaît ; pseudo, distance, argent, arme et barres restent
+		entry.CardStroke.Enabled = Config.ShowCornerBox ~= false
 		return
 	end
 	if not Config.ShowCornerBox then
@@ -1400,6 +1402,58 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 		entry.Highlight.FillColor = color
 		entry.Highlight.OutlineColor = color
 		updateCornerBox(entry, camera, color)
+		-- tracer : ligne du bas de l'écran vers le joueur ; couleur = celle du rôle (« Role ») ou la couleur choisie
+		if Config.ShowTracer then
+			local line = entry.TracerLine
+			if not line then
+				line = Instance.new("Frame")
+				line.Name = "Tracer"
+				line.AnchorPoint = Vector2.new(0.5, 0.5)
+				line.BorderSizePixel = 0
+				line.Visible = false
+				line.BackgroundColor3 = Color3.new(1, 1, 1) -- la couleur vient du dégradé animé
+				local tg = Instance.new("UIGradient")
+				tg.Name = "TracerEdge"
+				tg.Parent = line
+				line.Parent = cornerGui
+				entry.TracerLine = line
+			end
+			local tp = camera:WorldToViewportPoint(root.Position)
+			if tp.Z > 0.05 then
+				local view = camera.ViewportSize
+				local x1, y1 = view.X / 2, view.Y
+				local dx, dy = tp.X - x1, tp.Y - y1
+				line.Position = UDim2.fromOffset((x1 + tp.X) / 2, (y1 + tp.Y) / 2)
+				line.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), Config.EspMobile and 1 or 2)
+				line.Rotation = math.deg(math.atan2(dy, dx))
+				local tName = Config.NameTracer
+				local pal = Config.RolePalette[tName]
+				if tName == "Role" or not pal then
+					pal = Config.RolePalette[Config["NameRole" .. (entry.IsAlly and "Team" or entry.Role == "Police" and "Police" or entry.Role == "Criminal" and "Criminal" or "Civilian")]]
+						or Config.RolePalette.Violet
+				end
+				-- même effet que la box : dégradé clair -> foncé -> clair, une bande sombre qui défile le long de la ligne
+				local tg = line:FindFirstChild("TracerEdge")
+				if tg then
+					if entry.TracerPal ~= pal then
+						entry.TracerPal = pal
+						tg.Color = ColorSequence.new({
+							ColorSequenceKeypoint.new(0, pal[1]),
+							ColorSequenceKeypoint.new(0.5, pal[2]),
+							ColorSequenceKeypoint.new(1, pal[1]),
+						})
+					end
+					tg.Offset = Vector2.new(((os.clock() * 0.8) % 2) - 1, 0)
+				else
+					line.BackgroundColor3 = pal[1]
+				end
+				line.Visible = true
+			else
+				line.Visible = false
+			end
+		elseif entry.TracerLine then
+			entry.TracerLine.Visible = false
+		end
 		if Config.ShowSkeleton then
 			updateSkeleton(entry, camera, Color3.fromRGB(185, 90, 255))
 		elseif entry.SkelFrame then
@@ -4129,14 +4183,13 @@ end
 
 addTab("ESP")
 addToggle(1, "ESP", "Enabled")
-addToggle(10, "Inventory", "ShowInventory")
 addToggle(11, "Box", "ShowCornerBox")
 addToggle(12, "Squelette", "ShowSkeleton")
 -- Rôles : une ligne chacun (interrupteur à droite + bouton couleur juste à gauche de l'interrupteur)
 do
 	local names = { "Violet", "Bleu", "Rouge", "Vert", "Jaune", "Orange", "Rose", "Cyan", "Blanc" }
-	for index, info in ipairs({ { "Criminel", "Criminal" }, { "Policier", "Police" }, { "Citoyen", "Civilian" }, { "Team", "Team" }, { "Vie", "Health" } }) do
-		addToggle(1 + index, info[1], info[2] == "Health" and "ShowBars" or ("ShowRole" .. info[2]))
+	for index, info in ipairs({ { "Criminel", "Criminal" }, { "Policier", "Police" }, { "Citoyen", "Civilian" }, { "Team", "Team" }, { "Vie", "Health" }, { "Tracer", "Tracer" } }) do
+		addToggle(1 + index, info[1], info[2] == "Health" and "ShowBars" or info[2] == "Tracer" and "ShowTracer" or ("ShowRole" .. info[2]))
 		for _, row in ipairs(rowParent:GetChildren()) do
 			if row:IsA("GuiObject") and row.LayoutOrder == 1 + index then
 				local text = row:FindFirstChildWhichIsA("TextLabel")
@@ -4150,18 +4203,23 @@ do
 				button.Font = Enum.Font.GothamBold
 				button.Parent = row
 				corner(button, 6)
-				local key = info[2] == "Health" and "NameHealth" or ("NameRole" .. info[2])
+				local key = info[2] == "Health" and "NameHealth" or info[2] == "Tracer" and "NameTracer" or ("NameRole" .. info[2])
+				local list = names
+				if info[2] == "Tracer" then
+					list = { "Role" }
+					for _, n in ipairs(names) do list[#list + 1] = n end
+				end
 				button.ZIndex = row.ZIndex + 3
 				button.TextStrokeTransparency = 0.4
 				button.TextTransparency = 0
 				local function show()
-					local pal = Config.RolePalette[Config[key]] or Config.RolePalette.Violet
+					local pal = Config.RolePalette[Config[key]] or (Config[key] == "Role" and { Color3.new(1, 1, 1), Color3.fromRGB(70, 70, 85) }) or Config.RolePalette.Violet
 					button.Text = tostring(Config[key])
 					button.BackgroundColor3 = pal[2]
 					button.TextColor3 = Color3.new(1, 1, 1)
 				end
 				button.MouseButton1Click:Connect(function()
-					Config[key] = names[((table.find(names, Config[key]) or 0) % #names) + 1]
+					Config[key] = list[((table.find(list, Config[key]) or 0) % #list) + 1]
 					show()
 				end)
 				show()
@@ -8477,24 +8535,25 @@ end
 -- client : si le serveur ne te rend pas le contrôle de la voiture, les autres ne la voient pas bouger) ; quand tu t'assois dedans
 -- pendant le KO, le fly véhicule s'active. Le jeu garde la main sur l'accès au siège.
 do
-	local wasKo, armed, lastPlace, warned = false, false, 0, false
+	local wasKo, armed, lastPlace, warned, hadSeat = false, false, 0, false, false
 	local function mine(model)
 		local id = tostring(localPlayer.UserId)
 		return tostring(model:GetAttribute("RROwnerId")) == id or tostring(model:GetAttribute("RROwner")) == id
 	end
 	table.insert(globalConnections, RunService.Heartbeat:Connect(function()
-		if not Config.KoCar then wasKo, armed = false, false return end
+		if not Config.KoCar then wasKo, armed, hadSeat = false, false, false return end
 		local character = localPlayer.Character
 		local hum = character and character:FindFirstChildOfClass("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		if not hum or not root then return end
 		local ko = character:GetAttribute("RRState") == "Knocked"
-		if not ko then wasKo, armed = false, false return end
+		if not ko then wasKo, armed, hadSeat = false, false, false return end
 		if not wasKo then
-			wasKo, armed, warned = true, true, false
+			wasKo, armed, warned, hadSeat = true, true, false, false
 		end
 		local seat = hum.SeatPart
 		if seat then
+			hadSeat = true
 			if armed then
 				armed = false
 				Config.FlyCar = true -- assis pendant le KO : le vol du véhicule démarre
@@ -8503,7 +8562,7 @@ do
 			return
 		end
 		local now = os.clock()
-		if now - lastPlace < 1 then return end
+		if now - lastPlace < (hadSeat and 0.15 or 1) then return end -- éjecté du siège pendant le KO : on se rassoit tout de suite
 		lastPlace = now
 		local cars = workspace:FindFirstChild("Cars")
 		local best, bestDist
