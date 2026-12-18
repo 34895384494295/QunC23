@@ -35,6 +35,7 @@ local Config = {
 	ToggleKey = Enum.KeyCode.RightShift, -- toggles ESP
 	Intro = true, -- effet de lancement : un contour violet fait le tour de l'écran, puis le menu s'ouvre (false = désactivé)
 	MaxDistance = 1500, -- studs
+	StreamRadius = 2000, -- téléphone : rayon de chargement demandé (studs)
 	HideAllies = false, -- true : cache les coéquipiers ; false (défaut) : ils s'affichent en blanc
 	TeamSplit = false, -- (calculé par le script) vrai quand le jeu a plusieurs équipes Roblox
 	UseTeamColor = true, -- falls back to EnemyColor when the player has no team
@@ -3671,6 +3672,25 @@ Config.SpinReal = false
 Config.BlackSkin = false
 Config.MonkeySkin = false
 print("[ESP] box : " .. (Config.BoxFixed ~= false and ("taille fixe " .. tostring(Config.EspMobile and Config.BoxFixedMobile or Config.BoxFixedPc) .. " px, la meme de pres comme de loin") or "taille suivant la distance"))
+-- Téléphone : essaie d'élargir le rayon de chargement des joueurs (le jeu / le moteur peut refuser : alors rien ne change)
+if Config.EspMobile then
+	task.spawn(function()
+		local reported = false
+		while true do
+			local ws = game:GetService("Workspace")
+			local okSet, errSet = pcall(function()
+				ws.StreamingTargetRadius = Config.StreamRadius
+				ws.StreamingMinRadius = math.min(Config.StreamRadius, 1000)
+			end)
+			if not reported then
+				reported = true
+				local okGet, now = pcall(function() return ws.StreamingTargetRadius end)
+				print("[ESP] rayon de chargement : " .. (okSet and "reglage envoye" or ("refuse (" .. tostring(errSet) .. ")")) .. ", valeur actuelle " .. tostring(okGet and now or "?"))
+			end
+			task.wait(10)
+		end
+	end)
+end
 Config.FreeCam = false -- never start with the camera detached
 
 ------------------------------------------------------------------------------------------------
