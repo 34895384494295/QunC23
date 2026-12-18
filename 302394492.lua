@@ -55,7 +55,7 @@ local Config = {
 	BoxFixedMobile = 37, -- idem sur téléphone
 	BoxScalePc = 1.0, -- PC : 1 = la box épouse le joueur (tête aux pieds, petite marge) ; plus haut = plus grande
 	BoxScaleMobile = 1.0, -- idem sur téléphone -- PC : la box fait ce nombre de fois la taille du perso à l'écran (monte pour agrandir, descend pour réduire)
-	BoxHeightRatioMobile = 0.65, -- idem sur téléphone (1 = comme avant ; plus bas = moins haute)
+	BoxHeightRatioMobile = 0.72, -- idem sur téléphone (1 = comme avant ; plus bas = moins haute)
 	BoxHeightRatio = 0.8, -- hauteur de la box par rapport à avant (1 = comme avant ; plus bas = moins haute, la largeur ne change pas)
 	BoxMinPc = 30, -- PC : hauteur minimale de la box (un joueur très loin garde une petite box lisible)
 	BoxMinMobile = 32, -- idem sur téléphone
