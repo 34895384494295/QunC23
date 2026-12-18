@@ -81,6 +81,21 @@ local Config = {
 		Criminal = Color3.fromRGB(255, 60, 60),
 		Civilian = Color3.fromRGB(175, 70, 255), -- citoyen : violet (celui de base)
 	},
+	-- Rôles : afficher / cacher chaque groupe + choisir sa couleur (menu ESP). Palette = { clair, foncé } pour l'effet animé.
+	ShowRoleCriminal = true, ShowRoleCivilian = true, ShowRolePolice = true, ShowRoleTeam = true,
+	NameHealth = "Vert", -- couleur de la barre de vie
+	NameRoleCriminal = "Rouge", NameRoleCivilian = "Violet", NameRolePolice = "Bleu", NameRoleTeam = "Blanc",
+	RolePalette = {
+		Violet = { Color3.fromRGB(215, 140, 255), Color3.fromRGB(110, 35, 200) },
+		Bleu = { Color3.fromRGB(150, 200, 255), Color3.fromRGB(20, 70, 200) },
+		Rouge = { Color3.fromRGB(255, 140, 140), Color3.fromRGB(190, 15, 15) },
+		Vert = { Color3.fromRGB(150, 255, 170), Color3.fromRGB(10, 140, 50) },
+		Jaune = { Color3.fromRGB(255, 245, 150), Color3.fromRGB(200, 150, 0) },
+		Orange = { Color3.fromRGB(255, 200, 130), Color3.fromRGB(210, 90, 0) },
+		Rose = { Color3.fromRGB(255, 170, 225), Color3.fromRGB(200, 40, 130) },
+		Cyan = { Color3.fromRGB(150, 255, 255), Color3.fromRGB(0, 130, 170) },
+		Blanc = { Color3.fromRGB(255, 255, 255), Color3.fromRGB(95, 105, 130) },
+	},
 	ShowWeapon = true, -- weapon icons (primary + secondary, from the RREq_weapon_0 / _1 attributes) under the distance
 	ShowInventory = true, -- inventory centred beneath the equipped weapon icons
 	InventoryMaxItems = 12, -- most different items drawn
@@ -158,6 +173,10 @@ local Config = {
 	VehicleStyle = "Char", -- style du véhicule vu chez toi : Char, Sport, Camion, Fourgon ou Mix (un style par véhicule)
 	FlyCar = false, -- vol du véhicule dans lequel tu es assis (Espace = monter, Ctrl gauche = descendre)
 	FlyCarSpeed = 90, -- vitesse de vol en studs par seconde
+	FlyFoot = false, -- vol à pied (Espace / saut = monter, Ctrl gauche = descendre), même vitesse que le vol véhicule
+	FlyFootSpeed = 90, -- studs par seconde
+	KoCar = false, -- quand tu es KO (attribut RRState = "Knocked") : ta voiture est placée à côté de toi ; une fois assis, le fly véhicule s'active
+	FlyNoclip = true, -- pendant le vol à pied : traverser les murs (collision du perso coupée, côté client)
 	UiMode = "Auto", -- plateforme : Auto (détectée), PC (menu à gauche au milieu) ou Mobile (menu plus petit, au milieu de l'écran) ; même interface
 	MobileScale = nil, -- taille du menu sur mobile (ex. 0.45) ; nil = automatique, plus petit qu'avant
 	CarGalaxy = true, -- la voiture (vraie voiture, ou char/sport/camion dessiné) est recouverte de la texture galaxie
@@ -912,18 +931,13 @@ local function updateCornerBox(entry, camera, color)
 		local edge = entry.CardStroke:FindFirstChild("CardEdge")
 		if edge then
 			edge.Rotation = (os.clock() * 150) % 360 -- le dégradé tourne (150°/s), comme le cercle FOV
-			local roleKey = entry.IsAlly and "Ally" or entry.Role == "Police" and "Police" or entry.Role == "Criminal" and "Criminal" or "Civilian"
+			local grp = entry.IsAlly and "Team" or entry.Role == "Police" and "Police" or entry.Role == "Criminal" and "Criminal" or "Civilian"
+			local roleKey = grp .. tostring(Config["NameRole" .. grp])
 			if entry.CardRoleKey ~= roleKey then
 				entry.CardRoleKey = roleKey
 				-- police : bleu ; criminel : rouge ; citoyen (et sans rôle) : violet. Même effet animé pour les trois.
-				local light, dark = Color3.fromRGB(215, 140, 255), Color3.fromRGB(110, 35, 200)
-				if roleKey == "Police" then
-					light, dark = Color3.fromRGB(150, 200, 255), Color3.fromRGB(20, 70, 200)
-				elseif roleKey == "Criminal" then
-					light, dark = Color3.fromRGB(255, 140, 140), Color3.fromRGB(190, 15, 15)
-				elseif roleKey == "Ally" then
-					light, dark = Color3.fromRGB(255, 255, 255), Color3.fromRGB(95, 105, 130) -- coéquipier : blanc, creux gris-bleu bien visible pour l'effet
-				end
+				local pal = Config.RolePalette[Config["NameRole" .. grp]] or Config.RolePalette.Violet
+				local light, dark = pal[1], pal[2]
 				edge.Color = ColorSequence.new({
 					ColorSequenceKeypoint.new(0, light),
 					ColorSequenceKeypoint.new(0.5, dark),
@@ -972,6 +986,15 @@ local function updateCornerBox(entry, camera, color)
 			local maxHp = hum.MaxHealth > 0 and hum.MaxHealth or 100
 			entry.HealthFill.Size = UDim2.new(1, 0, math.clamp(hum.Health / maxHp, 0, 1), 0)
 			entry.HealthGrad.Rotation = (clock * 150) % 360
+			if entry.HealthColorName ~= Config.NameHealth then
+				entry.HealthColorName = Config.NameHealth
+				local pal = Config.RolePalette[Config.NameHealth] or Config.RolePalette.Vert
+				entry.HealthGrad.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, pal[1]),
+					ColorSequenceKeypoint.new(0.5, pal[2]),
+					ColorSequenceKeypoint.new(1, pal[1]),
+				})
+			end
 			-- armure : l'attribut numérique dont le nom contient armor / armour / shield / kevlar / vest (sur le perso, l'humanoïde
 			-- ou le joueur), ou celui nommé dans Config.ArmorAttribute. Aucune valeur inventée : sans attribut trouvé, pas de barre bleue.
 			if clock - (entry.ArmorScan or 0) > 2 then
@@ -1368,7 +1391,12 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			entry.Role = Config.ShowPolice and roleOf(player) or nil
 		end
 		if refreshText then entry.IsAlly = isAlly(player) end
-		local color = entry.IsAlly and Color3.new(1, 1, 1) or (entry.Role and Config.RoleColors[entry.Role] or colorFor(player))
+		local grp = entry.IsAlly and "Team" or entry.Role == "Police" and "Police" or entry.Role == "Criminal" and "Criminal" or "Civilian"
+		if Config["ShowRole" .. grp] == false then
+			setVisible(entry, false)
+			continue
+		end
+		local color = (Config.RolePalette[Config["NameRole" .. grp]] or Config.RolePalette.Violet)[1]
 		entry.Highlight.FillColor = color
 		entry.Highlight.OutlineColor = color
 		updateCornerBox(entry, camera, color)
@@ -4101,16 +4129,106 @@ end
 
 addTab("ESP")
 addToggle(1, "ESP", "Enabled")
-addToggle(2, "Inventory", "ShowInventory")
-addToggle(3, "Box", "ShowCornerBox")
-addToggle(5, "Squelette", "ShowSkeleton")
-addToggle(6, "Barres vie / armure", "ShowBars")
-addToggle(10, "Voiture = char (local)", "TankCar")
-addToggle(12, "Jeu un peu sombre", "DarkGame")
-addToggle(18, "Fly véhicule", "FlyCar")
-addToggle(21, "Véhicule galaxy", "CarGalaxy")
-addChoice(20, "Corps du perso", "BodySkin", { "Normal", "Femme" })
-addChoice(17, "Style du véhicule", "VehicleStyle", { "Mix", "Char", "Sport", "Camion", "Fourgon" })
+addToggle(10, "Inventory", "ShowInventory")
+addToggle(11, "Box", "ShowCornerBox")
+addToggle(12, "Squelette", "ShowSkeleton")
+-- Rôles : une ligne chacun (interrupteur à droite + bouton couleur juste à gauche de l'interrupteur)
+do
+	local names = { "Violet", "Bleu", "Rouge", "Vert", "Jaune", "Orange", "Rose", "Cyan", "Blanc" }
+	for index, info in ipairs({ { "Criminel", "Criminal" }, { "Policier", "Police" }, { "Citoyen", "Civilian" }, { "Team", "Team" }, { "Vie", "Health" } }) do
+		addToggle(1 + index, info[1], info[2] == "Health" and "ShowBars" or ("ShowRole" .. info[2]))
+		for _, row in ipairs(rowParent:GetChildren()) do
+			if row:IsA("GuiObject") and row.LayoutOrder == 1 + index then
+				local text = row:FindFirstChildWhichIsA("TextLabel")
+				if text then text.Size = UDim2.new(1, -125, 1, 0) end
+				local button = Instance.new("TextButton")
+				button.Size = UDim2.fromOffset(62, 20)
+				button.Position = UDim2.new(1, -112, 0.5, -10)
+				button.BorderSizePixel = 0
+				button.AutoButtonColor = true
+				button.TextSize = 12
+				button.Font = Enum.Font.GothamBold
+				button.Parent = row
+				corner(button, 6)
+				local key = info[2] == "Health" and "NameHealth" or ("NameRole" .. info[2])
+				button.ZIndex = row.ZIndex + 3
+				button.TextStrokeTransparency = 0.4
+				button.TextTransparency = 0
+				local function show()
+					local pal = Config.RolePalette[Config[key]] or Config.RolePalette.Violet
+					button.Text = tostring(Config[key])
+					button.BackgroundColor3 = pal[2]
+					button.TextColor3 = Color3.new(1, 1, 1)
+				end
+				button.MouseButton1Click:Connect(function()
+					Config[key] = names[((table.find(names, Config[key]) or 0) % #names) + 1]
+					show()
+				end)
+				show()
+			end
+		end
+	end
+end
+addToggle(30, "Voiture = char (local)", "TankCar")
+addToggle(31, "Jeu un peu sombre", "DarkGame")
+addToggle(33, "Fly véhicule", "FlyCar")
+addToggle(36, "Fly à pied", "FlyFoot")
+addToggle(37, "Noclip (fly véhicule + à pied)", "FlyNoclip")
+addToggle(39, "KO : voiture vers moi + fly", "KoCar")
+addButton(38, "Scan KO / voiture (copie)", function()
+	local lines = {}
+	local function out(text) lines[#lines + 1] = text end
+	local function attrs(label, inst)
+		out("== " .. label .. " : " .. inst:GetFullName())
+		local list = {}
+		for name, value in pairs(inst:GetAttributes()) do list[#list + 1] = name .. " = " .. tostring(value) end
+		table.sort(list)
+		if #list == 0 then out("  (aucun attribut)") end
+		for _, line in ipairs(list) do out("  " .. line) end
+	end
+	local character = localPlayer.Character
+	local hum = character and character:FindFirstChildOfClass("Humanoid")
+	attrs("Joueur", localPlayer)
+	if character then attrs("Perso", character) end
+	if hum then
+		attrs("Humanoid", hum)
+		out("  Etat = " .. tostring(hum:GetState()) .. " | Vie = " .. tostring(hum.Health) .. "/" .. tostring(hum.MaxHealth)
+			.. " | PlatformStand = " .. tostring(hum.PlatformStand) .. " | Sit = " .. tostring(hum.Sit) .. " | WalkSpeed = " .. tostring(hum.WalkSpeed))
+	end
+	out("== Enfants du perso (noms) : ")
+	if character then
+		local names = {}
+		for _, child in ipairs(character:GetChildren()) do names[#names + 1] = child.Name .. "<" .. child.ClassName .. ">" end
+		out("  " .. table.concat(names, ", "))
+	end
+	-- voitures : sièges du jeu, les 8 plus proches de toi
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root then
+		local seats = {}
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if d:IsA("VehicleSeat") or d:IsA("Seat") then
+				seats[#seats + 1] = { seat = d, dist = (d.Position - root.Position).Magnitude }
+			end
+		end
+		table.sort(seats, function(a, b) return a.dist < b.dist end)
+		out("== Sieges les plus proches (" .. #seats .. " au total)")
+		for i = 1, math.min(8, #seats) do
+			local seat = seats[i].seat
+			local model = seat:FindFirstAncestorOfClass("Model")
+			out(string.format("-- %d m  %s  (%s)", math.floor(seats[i].dist), seat:GetFullName(), seat.ClassName))
+			attrs("  siege", seat)
+			if model then attrs("  modele", model) end
+			out("  occupant = " .. tostring(seat.Occupant and seat.Occupant.Parent and seat.Occupant.Parent.Name))
+		end
+	end
+	local report = table.concat(lines, "\n")
+	if setclipboard then pcall(setclipboard, report) end
+	print("[ESP] ---- scan KO / voiture ----\n" .. report)
+	return setclipboard ~= nil
+end)
+addToggle(35, "Véhicule galaxy", "CarGalaxy")
+addChoice(34, "Corps du perso", "BodySkin", { "Normal", "Femme" })
+addChoice(32, "Style du véhicule", "VehicleStyle", { "Mix", "Char", "Sport", "Camion", "Fourgon" })
 
 addTab("Combat")
 addToggle(1, "Aimbot", "Aimbot")
@@ -8231,7 +8349,16 @@ end
 -- conducteur) ; le jeu peut aussi te recaler ou te sanctionner, et rien ici ne cache ou ne contourne ça.
 do
 	local UIS = game:GetService("UserInputService")
+	local carGhost = {} -- pièces dont la collision est coupée (noclip du vol véhicule) : part -> true
+	local function carUnghost()
+		for part in pairs(carGhost) do
+			if part.Parent then pcall(function() part.CanCollide = true end) end
+			carGhost[part] = nil
+		end
+	end
+	shared.WrenchEspCarFlyRestore = carUnghost
 	local function fly()
+		if not Config.FlyCar or not Config.FlyNoclip then carUnghost() end
 		if not Config.FlyCar then return end
 		local character = localPlayer.Character
 		local hum = character and character:FindFirstChildOfClass("Humanoid")
@@ -8252,7 +8379,24 @@ do
 		if UIS:IsKeyDown(Enum.KeyCode.Space) then up = up + 1 end
 		if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then up = up - 1 end
 		local speed = tonumber(Config.FlyCarSpeed) or 90
-		local vel = (look * f + rightV * r) * speed + Vector3.new(0, up * speed * 0.6, 0)
+		-- noclip : collision coupée sur la voiture (toutes ses pièces liées) et sur ton perso
+		if Config.FlyNoclip then
+			local function ghost(part)
+				if part:IsA("BasePart") and part.CanCollide then
+					carGhost[part] = true
+					part.CanCollide = false
+				end
+			end
+			for _, part in ipairs(root:GetConnectedParts(true)) do ghost(part) end
+			for _, part in ipairs(character:GetDescendants()) do ghost(part) end
+			local model = seat:FindFirstAncestorOfClass("Model")
+			if model then
+				for _, part in ipairs(model:GetDescendants()) do ghost(part) end
+			end
+		end
+		-- la voiture suit la caméra vers le haut / le bas : regarder en haut en avançant la fait monter
+		local dir = camera.CFrame.LookVector * f + rightV * r
+		local vel = dir * speed + Vector3.new(0, up * speed * 0.6, 0)
 		root.AssemblyLinearVelocity = vel
 		root.AssemblyAngularVelocity = Vector3.zero
 		-- la voiture garde un cap stable dans la direction de la caméra (à plat, pas de culbute)
@@ -8262,6 +8406,144 @@ do
 	end
 	table.insert(globalConnections, RunService.Stepped:Connect(fly))
 	table.insert(globalConnections, RunService.Heartbeat:Connect(fly))
+	table.insert(globalConnections, RunService.RenderStepped:Connect(fly))
+end
+
+-- Vol à pied : la vitesse du perso est fixée dans la direction de la caméra (gravité annulée). Aucun contournement du serveur :
+-- s'il te recale ou si tu retombes de haut, tu subis ce que le jeu décide (dégâts de chute compris).
+do
+	local UIS = game:GetService("UserInputService")
+	local stood = nil -- humanoïde mis en PlatformStand par le vol (pour le rendre à la coupure)
+	local ghosted = {} -- pièces dont la collision a été coupée par le noclip : part -> CanCollide d'origine
+	local function unghost()
+		for part, old in pairs(ghosted) do
+			if part.Parent then pcall(function() part.CanCollide = old end) end
+			ghosted[part] = nil
+		end
+	end
+	shared.WrenchEspFlyRestore = function()
+		unghost()
+		if stood then pcall(function() stood.PlatformStand = false end) stood = nil end
+	end
+	local function flyFoot()
+		if not Config.FlyFoot then
+			unghost()
+			if stood then
+				local h = stood
+				stood = nil
+				pcall(function() h.PlatformStand = false end)
+			end
+			return
+		end
+		if not Config.FlyNoclip then unghost() end
+		local character = localPlayer.Character
+		local hum = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local camera = workspace.CurrentCamera
+		if not hum or not root or not camera or hum.Health <= 0 or hum.SeatPart then return end
+		-- PlatformStand : le sol / la marche ne reprennent plus la vitesse verticale, tu suis la caméra vers le haut comme vers le bas
+		if not hum.PlatformStand then hum.PlatformStand = true end
+		stood = hum
+		if Config.FlyNoclip then
+			for _, part in ipairs(character:GetDescendants()) do
+				if part:IsA("BasePart") and part.CanCollide then
+					ghosted[part] = true
+					part.CanCollide = false
+				end
+			end
+		end
+		local cf = camera.CFrame
+		local md = hum.MoveDirection
+		local flat = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+		local f, r = 0, 0
+		if flat.Magnitude > 0.01 then
+			flat = flat.Unit
+			f = md:Dot(flat)
+			r = md:Dot(Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z).Unit)
+		end
+		local move = cf.LookVector * f + cf.RightVector * r
+		if UIS:IsKeyDown(Enum.KeyCode.Space) or hum.Jump then move = move + Vector3.yAxis end
+		if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then move = move - Vector3.yAxis end
+		local speed = tonumber(Config.FlyFootSpeed) or 90
+		root.AssemblyLinearVelocity = move.Magnitude > 0.01 and move.Unit * speed or Vector3.zero
+	end
+	table.insert(globalConnections, RunService.Stepped:Connect(flyFoot))
+	table.insert(globalConnections, RunService.Heartbeat:Connect(flyFoot))
+	table.insert(globalConnections, RunService.RenderStepped:Connect(flyFoot))
+end
+
+-- KO : le scan a montré RRState = "Knocked" sur ton perso quand tu es à terre, et RROwnerId (ou RROwner) = ton UserId sur le modèle
+-- de ta voiture dans Workspace.Cars. Ici : au passage en KO, la voiture la plus proche qui est à toi est placée à côté de toi (côté
+-- client : si le serveur ne te rend pas le contrôle de la voiture, les autres ne la voient pas bouger) ; quand tu t'assois dedans
+-- pendant le KO, le fly véhicule s'active. Le jeu garde la main sur l'accès au siège.
+do
+	local wasKo, armed, lastPlace, warned = false, false, 0, false
+	local function mine(model)
+		local id = tostring(localPlayer.UserId)
+		return tostring(model:GetAttribute("RROwnerId")) == id or tostring(model:GetAttribute("RROwner")) == id
+	end
+	table.insert(globalConnections, RunService.Heartbeat:Connect(function()
+		if not Config.KoCar then wasKo, armed = false, false return end
+		local character = localPlayer.Character
+		local hum = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not hum or not root then return end
+		local ko = character:GetAttribute("RRState") == "Knocked"
+		if not ko then wasKo, armed = false, false return end
+		if not wasKo then
+			wasKo, armed, warned = true, true, false
+		end
+		local seat = hum.SeatPart
+		if seat then
+			if armed then
+				armed = false
+				Config.FlyCar = true -- assis pendant le KO : le vol du véhicule démarre
+				print("[ESP] KO : fly vehicule active")
+			end
+			return
+		end
+		local now = os.clock()
+		if now - lastPlace < 1 then return end
+		lastPlace = now
+		local cars = workspace:FindFirstChild("Cars")
+		local best, bestDist
+		for _, model in ipairs(cars and cars:GetChildren() or {}) do
+			if model:IsA("Model") and mine(model) then
+				local dist = (model:GetPivot().Position - root.Position).Magnitude
+				if not bestDist or dist < bestDist then best, bestDist = model, dist end
+			end
+		end
+		if not best then
+			if not warned then
+				warned = true
+				print("[ESP] KO : aucune voiture a toi trouvee dans Workspace.Cars (RROwnerId / RROwner = " .. tostring(localPlayer.UserId) .. ")")
+			end
+			return
+		end
+		if bestDist > 14 then
+			local flat = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+			flat = flat.Magnitude > 0.01 and flat.Unit or Vector3.zAxis
+			local target = root.Position + root.CFrame.RightVector * 9 + Vector3.new(0, 3, 0)
+			best:PivotTo(CFrame.lookAt(target, target + flat))
+			for _, part in ipairs(best:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.AssemblyLinearVelocity = Vector3.zero
+					part.AssemblyAngularVelocity = Vector3.zero
+				end
+			end
+			print("[ESP] KO : voiture " .. best.Name .. " placee a cote de toi (etait a " .. math.floor(bestDist) .. " m)")
+		end
+		-- monter dedans : place conducteur ; on demande au siège d'asseoir le perso, sinon on pose le perso sur le siège
+		local driver = best:FindFirstChild("DriverSeat", true) or best:FindFirstChildWhichIsA("VehicleSeat", true)
+		if driver and driver:IsA("Seat") or driver and driver:IsA("VehicleSeat") then
+			local sat = pcall(function() driver:Sit(hum) end)
+			if not sat or hum.SeatPart == nil then
+				root.CFrame = driver.CFrame * CFrame.new(0, 2, 0)
+				hum.Sit = true
+			end
+			print("[ESP] KO : tentative de monter dans " .. best.Name)
+		end
+	end))
 end
 
 -- Vraie voiture en galaxie (local) : quand tu es assis et que le char dessiné n'est pas affiché, les pièces de la vraie voiture
@@ -8372,7 +8654,7 @@ unload = function()
 		if not ok then warn("[ESP] unload (" .. name .. ") : " .. tostring(err)) end
 	end
 	for _, key in ipairs({ "WrenchEspCarGalaxyRestore", "WrenchEspSkyRestore", "WrenchEspCarSoundRestore", "WrenchEspDarkRestore",
-		"WrenchEspBlackRestore", "WrenchEspTankRestore", "WrenchEspMonkeyRestore", "WrenchEspSpinRestore" }) do
+		"WrenchEspBlackRestore", "WrenchEspTankRestore", "WrenchEspMonkeyRestore", "WrenchEspSpinRestore", "WrenchEspFlyRestore", "WrenchEspCarFlyRestore" }) do
 		if shared[key] then safe(key, shared[key]) shared[key] = nil end
 	end
 	safe("unbind upright", RunService.UnbindFromRenderStep, RunService, "WrenchEspUpright")
