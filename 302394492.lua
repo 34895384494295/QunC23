@@ -1,6 +1,27 @@
 -- ESP.lua : ESP (highlight + name/health/distance tag), Car speed, Silent aim, Aimbot, No recoil, Mute gun sounds, Instant reload, Rapid fire, Car color, Instant prompts, Tracer color and Gun sound.
 -- Generic: relies only on Players, Humanoid, Head and VehicleSeat/Seat. No game-specific values.
 
+-- Diagnostic de lancement : une notification à l'écran dit que le script démarre, et la première erreur (rouge en console)
+-- des 25 premières secondes s'affiche aussi à l'écran. Si rien ne s'affiche du tout, le script n'a pas pu démarrer.
+do
+	pcall(function()
+		local StarterGui = game:GetService("StarterGui")
+		local LogService = game:GetService("LogService")
+		local function note(text)
+			pcall(function() StarterGui:SetCore("SendNotification", { Title = "Mulba", Text = text, Duration = 7 }) end)
+		end
+		note("Script lance, chargement...")
+		local t0, shown, conn = os.clock(), 0, nil
+		conn = LogService.MessageOut:Connect(function(message, kind)
+			if os.clock() - t0 > 25 then conn:Disconnect() return end
+			if kind == Enum.MessageType.MessageError and shown < 2 then
+				shown = shown + 1
+				note("Erreur : " .. string.sub(tostring(message), 1, 190))
+			end
+		end)
+	end)
+end
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -20,16 +41,24 @@ local Config = {
 	FillTransparency = 0.85, -- lighter body fill: less of the screen covered on a phone
 	OutlineTransparency = 0,
 	ShowName = true,
+	BarWidth = 2, -- épaisseur des barres vie / armure, en pixels
+	BarGap = 5, -- écart entre la box et les barres, en pixels (monte pour les décaler plus à gauche)
+	ShowBars = true, -- barres sur le côté gauche de la box : vie (verte) et armure (bleue)
+	ArmorAttribute = "", -- nom exact de l'attribut d'armure du jeu (vide = détection automatique par le nom)
 	ShowHealth = false, -- health bar removed from the ESP layout
 	ShowCornerBox = true,
 	ShowSkeleton = true, -- squelette dessiné sur le corps (os reliés, couleur du rôle)
 	ShowCardIcon = true, -- pictogramme avec gilet au centre de la fiche
-	BoxFixed = true, -- true : la box garde TOUJOURS la même taille à l'écran (de près comme de loin) ; false : elle grossit de près et rétrécit de loin
-	BoxFixedPc = 200, -- hauteur de la box en pixels sur PC quand BoxFixed = true
-	BoxFixedMobile = 80, -- idem sur téléphone
-	BoxScalePc = 2.5, -- PC : la box fait ce nombre de fois la taille du perso à l'écran (monte pour agrandir, descend pour réduire)
-	BoxHeight = 500, -- hauteur MAXIMALE de la box ESP sur PC, en pixels (de loin elle suit la taille du perso, de près elle ne dépasse pas ça)
-	BoxHeightMobile = 70, -- idem sur téléphone
+	BoxFixed = false, -- true : la box garde TOUJOURS la même taille à l'écran (de près comme de loin) ; false : elle grossit de près et rétrécit de loin
+	BoxFixedPc = 48, -- hauteur de la box en pixels sur PC quand BoxFixed = true
+	BoxFixedMobile = 37, -- idem sur téléphone
+	BoxScalePc = 1.0, -- PC : 1 = la box épouse le joueur (tête aux pieds, petite marge) ; plus haut = plus grande
+	BoxScaleMobile = 1.0, -- idem sur téléphone -- PC : la box fait ce nombre de fois la taille du perso à l'écran (monte pour agrandir, descend pour réduire)
+	BoxHeightRatio = 0.8, -- hauteur de la box par rapport à avant (1 = comme avant ; plus bas = moins haute, la largeur ne change pas)
+	BoxMinPc = 30, -- PC : hauteur minimale de la box (un joueur très loin garde une petite box lisible)
+	BoxMinMobile = 32, -- idem sur téléphone
+	BoxHeight = 4000, -- plafond (très haut : la box suit le joueur sans être bloquée de près) -- hauteur MAXIMALE de la box ESP sur PC, en pixels (de loin elle suit la taille du perso, de près elle ne dépasse pas ça)
+	BoxHeightMobile = 4000, -- idem sur téléphone
 	ShowCard = true, -- (toujours actif, plus d'option dans le menu) fiche joueur : REMPLACE l'ancien ESP (surbrillance, nom, distance, icônes, inventaire) ; décocher pour le retrouver : cadre plein, [RÔLE] [état] au-dessus, arme en dessous, pictogramme au centre
 	ShowDistance = true,
 	TextUpdateInterval = 0.1, -- seconds
@@ -52,6 +81,10 @@ local Config = {
 	ShowWeapon = true, -- weapon icons (primary + secondary, from the RREq_weapon_0 / _1 attributes) under the distance
 	ShowInventory = true, -- inventory centred beneath the equipped weapon icons
 	InventoryMaxItems = 12, -- most different items drawn
+	MoneyItemsScale = 0.4, -- multiplicateur de la part « objets » de l'estimation (1 = valeur brute du jeu, plus bas = estimation plus basse)
+	MoneyIncludeItems = true, -- true : estimation = argent liquide + valeur des objets de l'inventaire (approximatif) ; false : argent liquide seulement (exact, mais rien d'affiché si le joueur n'a pas de liquide)
+	ShowMoneyEstimate = true, -- estimation de l'argent de l'inventaire au-dessus du pseudo (tous les rôles)
+	MoneyMin = 1, -- montant minimal affiché (1 = tout ce qui n'est pas vide)
 	ShowMoneyBag = true, -- banknote below the name of a CRIMINAL with cash or estimated bag value above the threshold
 	RichThreshold = 50000, -- minimum cash or estimated bag value to show the banknote
 	-- Prices are read from the game itself: ReplicatedStorage.RobRushCharacter.Loot -> ITEMS[id].value (seen in the
@@ -306,6 +339,38 @@ local function buildVisuals(player, character)
 	})
 	cardEdge.Parent = cardStroke
 
+	-- Barres sur le côté gauche de la box : vie (verte) et armure (bleue), remplies de bas en haut, avec un dégradé animé dedans.
+	local function makeBar(slot, light, dark)
+		local width, gap = math.max(1, tonumber(Config.BarWidth) or 2), math.max(0, tonumber(Config.BarGap) or 5) -- barres fines (Config.BarWidth) ; écart avec la box (Config.BarGap), en pixels
+		local bar = Instance.new("Frame")
+		bar.AnchorPoint = Vector2.new(0, 0)
+		bar.Size = UDim2.new(0, width, 1, 0)
+		bar.Position = UDim2.new(0, -(gap + slot * width + (slot - 1) * 2), 0, 0)
+		bar.BackgroundColor3 = Color3.new(0, 0, 0)
+		bar.BackgroundTransparency = 0.35
+		bar.BorderSizePixel = 0
+		bar.ClipsDescendants = true
+		bar.Visible = false
+		bar.Parent = cornerBox
+		local fill = Instance.new("Frame")
+		fill.AnchorPoint = Vector2.new(0, 1)
+		fill.Position = UDim2.new(0, 0, 1, 0)
+		fill.Size = UDim2.new(1, 0, 1, 0)
+		fill.BackgroundColor3 = Color3.new(1, 1, 1) -- la couleur vient du dégradé
+		fill.BorderSizePixel = 0
+		fill.Parent = bar
+		local grad = Instance.new("UIGradient")
+		grad.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, light),
+			ColorSequenceKeypoint.new(0.5, dark),
+			ColorSequenceKeypoint.new(1, light),
+		})
+		grad.Parent = fill
+		return bar, fill, grad
+	end
+	local healthBar, healthFill, healthGrad = makeBar(1, Color3.fromRGB(150, 255, 170), Color3.fromRGB(20, 150, 60))
+	local armorBar, armorFill, armorGrad = makeBar(2, Color3.fromRGB(150, 210, 255), Color3.fromRGB(20, 80, 210))
+
 	local function cardTag(anchor, position)
 		local tag = Instance.new("TextLabel")
 		tag.AnchorPoint = anchor
@@ -351,7 +416,19 @@ local function buildVisuals(player, character)
 	local cardBadgeCorner = Instance.new("UICorner")
 	cardBadgeCorner.CornerRadius = UDim.new(0.5, 0)
 	cardBadgeCorner.Parent = cardBadgeDot
-	local cardWeapon = cardTag(Vector2.new(0.5, 0), UDim2.new(0.5, 0, 1, Config.EspPixel(2)))
+	-- distance juste sous la box (même dégradé animé que le pseudo, selon le rôle) ; le nom de l'arme passe en dessous
+	local cardDist = cardTag(Vector2.new(0.5, 0), UDim2.new(0.5, 0, 1, Config.EspPixel(2)))
+	cardDist.TextSize = Config.EspPixel(7)
+	cardDist.TextColor3 = Color3.new(1, 1, 1)
+	local distEdge = Instance.new("UIGradient")
+	distEdge.Name = "DistEdge"
+	distEdge.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(215, 140, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(150, 70, 235)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(215, 140, 255)),
+	})
+	distEdge.Parent = cardDist
+	local cardWeapon = cardTag(Vector2.new(0.5, 0), UDim2.new(0.5, 0, 1, Config.EspPixel(2) + Config.EspPixel(11)))
 	cardWeapon.TextColor3 = Color3.fromRGB(185, 90, 255)
 	cardWeapon.TextSize = Config.EspPixel(7)
 	-- image de l'arme (feuille d'images du jeu) à gauche du nom, sous la box
@@ -410,6 +487,19 @@ local function buildVisuals(player, character)
 	cardName.Text = ""
 	cardName.Visible = false
 	cardName.Parent = cornerBox
+
+	-- estimation de l'argent de l'inventaire, juste au-dessus du pseudo (pas d'icône, même dégradé animé que la box)
+	local cardMoney = cardTag(Vector2.new(0.5, 1), UDim2.new(0.5, 0, 0, -(Config.EspPixel(3) + Config.EspPixel(11))))
+	cardMoney.TextSize = Config.EspPixel(7)
+	cardMoney.TextColor3 = Color3.new(1, 1, 1)
+	local moneyEdge = Instance.new("UIGradient")
+	moneyEdge.Name = "MoneyEdge"
+	moneyEdge.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(215, 140, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(150, 70, 235)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(215, 140, 255)),
+	})
+	moneyEdge.Parent = cardMoney
 
 	-- Top tag: name on the first row, banknote and amount on the second; no health bar.
 	local gui = Instance.new("BillboardGui")
@@ -621,8 +711,13 @@ local function buildVisuals(player, character)
 		CornerLines = cornerLines,
 		CardFill = cardFill,
 		CardStroke = cardStroke,
+		HealthBar = healthBar, HealthFill = healthFill, HealthGrad = healthGrad,
+		ArmorBar = armorBar, ArmorFill = armorFill, ArmorGrad = armorGrad,
+		Player = player,
 		CardTop = cardTop,
 		CardWeapon = cardWeapon,
+		CardDist = cardDist,
+		CardMoney = cardMoney,
 		CardIcon = cardIcon,
 		CardIconParts = cardIconParts,
 		CardName = cardName,
@@ -733,14 +828,14 @@ local function updateCornerBox(entry, camera, color)
 		local view = camera.ViewportSize
 		-- Hauteur = taille réelle du perso à l'écran (tête -> pieds), mais jamais au-dessus d'un plafond fixe :
 		-- la box suit le perso de loin et ne devient jamais énorme de près (BoxHeight / BoxHeightMobile = plafond, en pixels).
-		local maxH = math.max(12, math.floor(Config.EspMobile and (tonumber(Config.BoxHeightMobile) or 70) or (tonumber(Config.BoxHeight) or 150)))
+		local maxH = math.max(12, math.floor(Config.EspMobile and (tonumber(Config.BoxHeightMobile) or 4000) or (tonumber(Config.BoxHeight) or 4000)))
 		local bh = maxH
 		local topP = camera:WorldToViewportPoint(rootPos + Vector3.new(0, 3.2, 0))
 		local botP = camera:WorldToViewportPoint(rootPos - Vector3.new(0, 3.4, 0))
 		if Config.BoxFixed ~= false then
 			bh = math.max(12, math.floor(Config.EspMobile and (tonumber(Config.BoxFixedMobile) or 80) or (tonumber(Config.BoxFixedPc) or 200)))
 		elseif topP.Z > 0.05 and botP.Z > 0.05 then
-			bh = math.clamp(math.floor(math.abs(botP.Y - topP.Y) * (Config.EspMobile and 1 or (tonumber(Config.BoxScalePc) or 1.9)) + 0.5), 14, maxH) -- PC : multiplicateur de la taille du perso
+			bh = math.clamp(math.floor(math.abs(botP.Y - topP.Y) * (Config.EspMobile and (tonumber(Config.BoxScaleMobile) or 1) or (tonumber(Config.BoxScalePc) or 1)) + 0.5), math.min(maxH, Config.EspMobile and (tonumber(Config.BoxMinMobile) or 32) or (tonumber(Config.BoxMinPc) or 30)), maxH) -- suit la taille du perso, avec un minimum et un plafond
 		end
 		if p.Z <= 0.05 or p.X < -bh or p.Y < -bh or p.X > view.X + bh or p.Y > view.Y + bh then
 			box.Visible = false
@@ -748,8 +843,10 @@ local function updateCornerBox(entry, camera, color)
 			entry.GuiInv.Visible = false
 			return
 		end
-		h = bh
-		w = math.max(3, math.floor(bh * 0.58)) -- rectangle en hauteur
+		-- hauteur = bh x BoxHeightRatio (box moins haute) ; la largeur, elle, garde la taille calculée sur bh (inchangée)
+		h = math.max(8, math.floor(bh * (Config.EspMobile and 1 or (tonumber(Config.BoxHeightRatio) or 0.8)) + 0.5)) -- PC seulement
+		-- rectangle en hauteur ; plus étroit pour les petites boxes (joueurs lointains) : elles se chevauchent moins entre elles
+		w = math.max(3, math.floor(bh * (0.46 + 0.12 * math.clamp((bh - 60) / 100, 0, 1)))) -- 0,46 pour les petites boxes, 0,58 à partir de 160 px (progressif : pas de saut)
 		left = math.floor(p.X - w / 2)
 		top = math.floor(p.Y - h / 2)
 	else
@@ -818,17 +915,24 @@ local function updateCornerBox(entry, camera, color)
 				})
 				-- même couleur et même effet pour le pseudo (milieu un peu éclairci pour rester lisible)
 				local nameEdge = entry.CardName:FindFirstChild("NameEdge")
-				if nameEdge then
-					local mid = dark:Lerp(light, 0.35)
-					nameEdge.Color = ColorSequence.new({
-						ColorSequenceKeypoint.new(0, light),
-						ColorSequenceKeypoint.new(0.5, mid),
-						ColorSequenceKeypoint.new(1, light),
-					})
-				end
+				local distEdge = entry.CardDist:FindFirstChild("DistEdge")
+				local moneyEdge = entry.CardMoney:FindFirstChild("MoneyEdge")
+				local mid = dark:Lerp(light, 0.35)
+				local fadeSeq = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, light),
+					ColorSequenceKeypoint.new(0.5, mid),
+					ColorSequenceKeypoint.new(1, light),
+				})
+				if nameEdge then nameEdge.Color = fadeSeq end
+				if distEdge then distEdge.Color = fadeSeq end
+				if moneyEdge then moneyEdge.Color = fadeSeq end
 			end
 			local nameEdge = entry.CardName:FindFirstChild("NameEdge")
 			if nameEdge then nameEdge.Rotation = edge.Rotation end
+			local distEdge = entry.CardDist:FindFirstChild("DistEdge")
+			if distEdge then distEdge.Rotation = edge.Rotation end
+			local moneyEdge = entry.CardMoney:FindFirstChild("MoneyEdge")
+			if moneyEdge then moneyEdge.Rotation = edge.Rotation end
 		end
 		if entry.CardColor ~= color then
 			entry.CardColor = color
@@ -836,6 +940,64 @@ local function updateCornerBox(entry, camera, color)
 			for _, part in ipairs(entry.CardVestParts) do part.BackgroundColor3 = color end
 			entry.CardBadgeStroke.Color = color
 			entry.CardBadgeDot.BackgroundColor3 = color
+		end
+		-- distance sous la box
+		local distText = string.format("%dm", math.floor((camera.CFrame.Position - entry.Root.Position).Magnitude))
+		if entry.CardDist.Text ~= distText then entry.CardDist.Text = distText end
+		entry.CardDist.Visible = Config.ShowDistance ~= false
+		entry.CardMoney.Visible = Config.ShowMoneyEstimate ~= false and entry.CardMoney.Text ~= ""
+		-- barres vie / armure
+		local showBars = Config.ShowBars ~= false
+		entry.HealthBar.Visible = showBars
+		entry.ArmorBar.Visible = false
+		if showBars then
+			local clock = os.clock()
+			local hum = entry.Humanoid
+			local maxHp = hum.MaxHealth > 0 and hum.MaxHealth or 100
+			entry.HealthFill.Size = UDim2.new(1, 0, math.clamp(hum.Health / maxHp, 0, 1), 0)
+			entry.HealthGrad.Rotation = (clock * 150) % 360
+			-- armure : l'attribut numérique dont le nom contient armor / armour / shield / kevlar / vest (sur le perso, l'humanoïde
+			-- ou le joueur), ou celui nommé dans Config.ArmorAttribute. Aucune valeur inventée : sans attribut trouvé, pas de barre bleue.
+			if clock - (entry.ArmorScan or 0) > 2 then
+				entry.ArmorScan = clock
+				entry.ArmorSrc, entry.ArmorName, entry.ArmorMax = nil, nil, nil
+				local custom = tostring(Config.ArmorAttribute or "")
+				for _, src in ipairs({ entry.Character, hum, entry.Player }) do
+					if src and not entry.ArmorName then
+						for name, value in pairs(src:GetAttributes()) do
+							local lowered = string.lower(name)
+							local match = custom ~= "" and name == custom
+								or (custom == "" and type(value) == "number" and not string.find(lowered, "max", 1, true)
+									and (string.find(lowered, "armor", 1, true) or string.find(lowered, "armour", 1, true)
+										or string.find(lowered, "shield", 1, true) or string.find(lowered, "kevlar", 1, true)
+										or string.find(lowered, "vest", 1, true)))
+							if match and type(value) == "number" then
+								entry.ArmorSrc, entry.ArmorName = src, name
+								entry.ArmorMax = tonumber(src:GetAttribute(name .. "Max") or src:GetAttribute("Max" .. name))
+								break
+							end
+						end
+					end
+				end
+			end
+			if not entry.ArmorName and not Config.ArmorDumped then
+				-- une seule fois : liste des attributs lisibles, pour repérer le nom de l'armure (à mettre dans Config.ArmorAttribute)
+				Config.ArmorDumped = true
+				for label, src in pairs({ perso = entry.Character, humanoide = hum, joueur = entry.Player }) do
+					local names = {}
+					for name, value in pairs(src:GetAttributes()) do
+						if type(value) == "number" then table.insert(names, name .. "=" .. tostring(value)) end
+					end
+					print("[ESP] attributs numeriques (" .. label .. ", " .. entry.Player.Name .. ") : " .. table.concat(names, ", "))
+				end
+			end
+			if entry.ArmorName and entry.ArmorSrc and entry.ArmorSrc.Parent then
+				local value = tonumber(entry.ArmorSrc:GetAttribute(entry.ArmorName)) or 0
+				local maxValue = entry.ArmorMax or ((value <= 1 and 1) or 100)
+				entry.ArmorFill.Size = UDim2.new(1, 0, math.clamp(value / maxValue, 0, 1), 0)
+				entry.ArmorGrad.Rotation = (clock * 150) % 360
+				entry.ArmorBar.Visible = true
+			end
 		end
 		local iconH = math.clamp(math.floor(h * 0.55), 16, Config.EspPixel(70))
 		if entry.CardIconH ~= iconH then
@@ -1085,7 +1247,7 @@ local function itemInfo(id)
 end
 
 -- Estimate inventory value; use reported cash once, not once per cash slot.
-local function bagValue(player, cash)
+local function bagValue(player, cash, cashOnly)
 	local text = player:GetAttribute("RRInv")
 	if type(text) ~= "string" then
 		return cash or 0, false
@@ -1101,7 +1263,7 @@ local function bagValue(player, cash)
 				if count then
 					fallbackCash += count * (type(info) == "table" and tonumber(info.value) or 1)
 				end
-			elseif price and price >= 0 and price < math.huge then
+			elseif price and price >= 0 and price < math.huge and not cashOnly then
 				local quantity = 1
 				if type(info) == "table" and info.stack then
 					quantity = tonumber(number) or 1
@@ -1198,6 +1360,24 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			entry.Label.Text = Config.ShowName and player.DisplayName or ""
 			entry.Label.Visible = Config.ShowName
 			entry.Label.TextColor3 = color
+			-- estimation affichée au-dessus du pseudo : valeur des objets de l'inventaire (prix lus dans le jeu) + argent déclaré
+			-- par RRDirtyCash ; « ≈ » quand une partie est estimée. Rien n'est affiché si le total est nul.
+			local moneyText = ""
+			if Config.ShowMoneyEstimate ~= false then
+				-- par défaut : seulement l'argent liquide (RRDirtyCash, ou billets de l'inventaire). Les objets (armes, munitions...)
+				-- gonflaient le total ; Config.MoneyIncludeItems = true les ajoute de nouveau.
+				local cashNow = reportedCash(player)
+				local worthAll, estimatedAll = bagValue(player, cashNow, Config.MoneyIncludeItems ~= true)
+				if Config.MoneyIncludeItems == true then
+					-- la part « objets » est multipliée par MoneyItemsScale (l'argent liquide, lui, reste exact)
+					local cashPart = bagValue(player, cashNow, true)
+					worthAll = cashPart + math.max(0, worthAll - cashPart) * (tonumber(Config.MoneyItemsScale) or 1)
+				end
+				if worthAll >= (tonumber(Config.MoneyMin) or 1) and worthAll < math.huge then
+					moneyText = (estimatedAll and "≈ " or "") .. formatExactMoney(math.floor(worthAll + 0.5)) .. " $"
+				end
+			end
+			if entry.CardMoney.Text ~= moneyText then entry.CardMoney.Text = moneyText end
 			local showMoney = false
 			if Config.ShowMoneyBag and entry.Role == "Criminal" then
 				local cashAmount = reportedCash(player)
@@ -3422,7 +3602,9 @@ local function configLoad()
 	end
 	local count = 0
 	for key, value in pairs(data) do
-		if configDefaults[key] ~= nil and type(value) == type(configDefaults[key]) then
+		-- les réglages de box (Box*) ne viennent jamais du fichier : un ancien « Save config » ramenait une ancienne taille
+		-- ou le mode « suit la distance » (BoxFixed = false) par-dessus les valeurs du script
+		if string.sub(key, 1, 3) ~= "Box" and configDefaults[key] ~= nil and type(value) == type(configDefaults[key]) then
 			Config[key] = value
 			count += 1
 		end
@@ -3438,6 +3620,7 @@ local function configReset()
 end
 
 configLoad() -- before the panel is built, so its rows show the saved values
+print("[ESP] box : " .. (Config.BoxFixed ~= false and ("taille fixe " .. tostring(Config.EspMobile and Config.BoxFixedMobile or Config.BoxFixedPc) .. " px, la meme de pres comme de loin") or "taille suivant la distance"))
 Config.FreeCam = false -- never start with the camera detached
 
 ------------------------------------------------------------------------------------------------
@@ -3851,6 +4034,7 @@ addToggle(1, "ESP", "Enabled")
 addToggle(2, "Inventory", "ShowInventory")
 addToggle(3, "Box", "ShowCornerBox")
 addToggle(5, "Squelette", "ShowSkeleton")
+addToggle(6, "Barres vie / armure", "ShowBars")
 addToggle(10, "Voiture = char (local)", "TankCar")
 addToggle(12, "Jeu un peu sombre", "DarkGame")
 addToggle(18, "Fly véhicule", "FlyCar")
@@ -4547,6 +4731,42 @@ end
 addTab("Config")
 addButton(0, "Copy shot report", function()
 	silentReport()
+	return true
+end)
+-- (fonction dans le bouton : elle ne compte pas parmi les variables locales du script)
+addButton(4, "Rapport argent (copie)", function()
+	-- Rapport détaillé du calcul d'argent : pour chaque joueur, l'inventaire brut (RRInv), chaque objet avec les valeurs lues dans
+	-- le jeu (value / stack / lot / group), et le total estimé. Imprimé en console et copié dans le presse-papiers si possible.
+	-- Sert à comparer avec la vraie valeur et à trouver quelle règle de calcul est fausse.
+	local function moneyReportFn()
+		local lines = { "[ESP] RAPPORT ARGENT" }
+		for _, p in ipairs(Players:GetPlayers()) do
+			local text = p:GetAttribute("RRInv")
+			local cash = reportedCash(p)
+			table.insert(lines, string.format("-- %s | role=%s | RRDirtyCash=%s | RRInv=%s", p.Name, tostring(roleOf(p)), tostring(cash), tostring(text)))
+			if type(text) == "string" then
+				for slot in string.gmatch(text, "([^,]+)") do
+					local id, number = string.match(slot, "^%s*([^*%s]+)%*?(%d*)%s*$")
+					if id then
+						local info = itemInfo(id)
+						local inf = type(info) == "table" and info or {}
+						table.insert(lines, string.format("   %s x%s | value=%s stack=%s lot=%s group=%s%s", id, number ~= "" and number or "-",
+							tostring(inf.value), tostring(inf.stack), tostring(inf.lot), tostring(inf.group),
+							(inf.value == nil and Config.ItemValues[id] == nil) and "  <-- PAS DE PRIX (compte 0)" or ""))
+					end
+				end
+			end
+			local worth, estimated = bagValue(p, cash)
+			local cashWorth = bagValue(p, cash, true)
+			table.insert(lines, string.format("   TOTAL avec objets = %s%s | ARGENT LIQUIDE SEUL = %s", tostring(worth), estimated and " (estime)" or "", tostring(cashWorth)))
+		end
+		local report = table.concat(lines, "\n")
+		print(report)
+		if setclipboard then pcall(setclipboard, report) end
+		return report
+	end
+
+	moneyReportFn()
 	return true
 end)
 addButton(1, "Save config", configSave)
@@ -8119,6 +8339,7 @@ unload = function()
 end
 
 print("[ESP] etape 4/4 : script charge jusqu'a la fin (menu pret)")
+pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Mulba", Text = "Script charge, menu pret", Duration = 5 }) end)
 
 shared.WrenchEsp = {
 	Config = Config,
