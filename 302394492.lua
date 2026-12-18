@@ -4086,6 +4086,15 @@ local hudOk, hudErr = pcall(function()
 			or p:FindFirstChildWhichIsA("UIPageLayout") ~= nil)
 	end
 
+	-- Bouton rangé par un UIListLayout / UIGridLayout / UIPageLayout (ex. barre d'inventaire) : sa position est imposée par le
+	-- layout et ne peut pas être changée. On déplace alors le premier conteneur au-dessus qui n'est pas rangé par un layout.
+	local function moveTarget(obj)
+		local t = obj
+		while t and t:IsA("GuiObject") and managed(t) do t = t.Parent end
+		if t and t ~= obj and t:IsA("GuiObject") then return t end
+		return nil
+	end
+
 	local function showStatus()
 		if not selected or not selected.Parent then
 			status.Text = "Touche un bouton du jeu"
@@ -4093,7 +4102,7 @@ local hudOk, hudErr = pcall(function()
 		end
 		local state = remember(selected)
 		status.Text = selected.Name .. " | Transparence +" .. math.floor(state.fade*100 + 0.5) .. "%"
-			.. (managed(selected) and " | Position verrouillee" or "")
+			.. (managed(selected) and " | Deplace le groupe" or "")
 	end
 
 	local function applyFade(state)
@@ -4267,12 +4276,18 @@ local hudOk, hudErr = pcall(function()
 			selected = obj
 			remember(obj)
 			showStatus()
-			if managed(obj) then return end
-			local p = obj.Parent
-			local parentSize = p:IsA("GuiBase2d") and p.AbsoluteSize or layer.AbsoluteSize
+			local target = obj
+			if managed(obj) then
+				target = moveTarget(obj)
+				if not target then status.Text = obj.Name .. " | Position imposee par le jeu" return end
+				remember(target)
+				status.Text = obj.Name .. " | Deplace le groupe : " .. target.Name
+			end
+			local p = target.Parent
+			local parentSize = p and p:IsA("GuiBase2d") and p.AbsoluteSize or layer.AbsoluteSize
 			if parentSize.X <= 0 or parentSize.Y <= 0 then return end
-			drag = { input = input, obj = obj, start = input.Position, pos = obj.Position,
-				abs = obj.AbsolutePosition - layer.AbsolutePosition, size = obj.AbsoluteSize, parentSize = parentSize }
+			drag = { input = input, obj = target, start = input.Position, pos = target.Position,
+				abs = target.AbsolutePosition - layer.AbsolutePosition, size = target.AbsoluteSize, parentSize = parentSize }
 		end)
 		handles[obj] = h
 	end
