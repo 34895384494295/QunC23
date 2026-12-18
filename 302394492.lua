@@ -3893,11 +3893,38 @@ local hudOk, hudErr = pcall(function()
 	local layoutNames = {} -- noms des boutons ayant un réglage : filtre bon marché avant tout calcul de chemin
 	local layoutSaved = {} -- chemin du bouton -> réglage courant (tenu à jour en direct, écrit dans le fichier par "Terminer")
 	local lockedPaths = {} -- boutons verrouillés (bouton "Verrouiller") : jamais modifiables, sauvegardés dans Mulba_hud.json
+	-- Chemin unique d'un élément depuis PlayerGui. Deux éléments frères de même nom (cases d'une barre, boutons clonés...)
+	-- avaient le MÊME chemin : le réglage de l'un s'appliquait aussi aux autres, d'où des touches qui bougeaient « toutes
+	-- seules ». Ils reçoivent maintenant un numéro (Nom#2) ; un nom unique garde son chemin d'avant (fichier compatible).
+	local pathCache = setmetatable({}, { __mode = "k" })
+	local function segOf(obj)
+		local parent = obj.Parent
+		if not parent then return obj.Name end
+		local idx, same = 0, 0
+		for _, c in ipairs(parent:GetChildren()) do
+			if c.Name == obj.Name then
+				same = same + 1
+				if c == obj then idx = same end
+			end
+		end
+		if same > 1 then return obj.Name .. "#" .. idx end
+		return obj.Name
+	end
 	local function pathOf(obj)
-		local full = obj:GetFullName()
-		local base = playerGui:GetFullName() .. "."
-		if string.sub(full, 1, #base) == base then return string.sub(full, #base + 1) end
-		return full
+		local now = os.clock()
+		local cached = pathCache[obj]
+		local parent = obj.Parent
+		if cached and cached.parent == parent and now - cached.t < 3 then return cached.path end
+		local path
+		if parent == playerGui then
+			path = segOf(obj)
+		elseif parent and obj:IsDescendantOf(playerGui) then
+			path = pathOf(parent) .. "." .. segOf(obj)
+		else
+			path = obj:GetFullName()
+		end
+		pathCache[obj] = { parent = parent, path = path, t = now }
+		return path
 	end
 	local excluded = setmetatable({}, { __mode = "k" }) -- éléments que le jeu repositionne lui-même : on n'y touche plus du tout
 	local handles = {}
@@ -4051,6 +4078,14 @@ local hudOk, hudErr = pcall(function()
 		if not state then
 			state = { position = obj.Position, size = obj.Size, scale = 1, fade = 0, props = {} }
 			saved[obj] = state
+			-- un élément qui apparaît dans le bouton (icône recréée au changement d'arme...) est retenu tout de suite, avant
+			-- d'être affiché : sa transparence est imposée dès la première image (avant, 0,2 s d'opacité pleine = « l'opacité se remet »)
+			state.conn = obj.DescendantAdded:Connect(function(d)
+				pcall(function()
+					captureProps(state, d)
+					for _, x in ipairs(d:GetDescendants()) do captureProps(state, x) end
+				end)
+			end)
 		end
 		captureProps(state, obj)
 		for _, child in ipairs(obj:GetDescendants()) do captureProps(state, child) end
@@ -4086,13 +4121,43 @@ local hudOk, hudErr = pcall(function()
 			or p:FindFirstChildWhichIsA("UIPageLayout") ~= nil)
 	end
 
+	-- Un bouton rangé dans un cadre qui « coupe » ce qui dépasse (ClipsDescendants, ex. la case Bag de la barre d'inventaire)
+	-- disparaissait peu à peu quand on le glissait hors de sa case : seule la partie restée dans la case était visible.
+	-- Pendant la modification, le découpage des cadres parents est désactivé (rétabli par les resets et au déchargement).
+	local clipped = setmetatable({}, { __mode = "k" })
+	local function unclip(obj)
+		local p = obj.Parent
+		while p and p ~= playerGui do
+			if p:IsA("GuiObject") and p.ClipsDescendants then
+				clipped[p] = true
+				p.ClipsDescendants = false
+			end
+			p = p.Parent
+		end
+	end
+	local function reclipAll()
+		for p in pairs(clipped) do
+			if p.Parent then p.ClipsDescendants = true end
+			clipped[p] = nil
+		end
+	end
+
 	-- Bouton rangé par un UIListLayout / UIGridLayout / UIPageLayout (ex. barre d'inventaire) : sa position est imposée par le
 	-- layout et ne peut pas être changée. On déplace alors le premier conteneur au-dessus qui n'est pas rangé par un layout.
+	local moveOf = setmetatable({}, { __mode = "k" }) -- bouton choisi -> conteneur réellement déplacé
 	local function moveTarget(obj)
 		local t = obj
 		while t and t:IsA("GuiObject") and managed(t) do t = t.Parent end
-		if t and t ~= obj and t:IsA("GuiObject") then return t end
-		return nil
+		if not (t and t ~= obj and t:IsA("GuiObject")) then return nil end
+		-- seulement si le bouton est seul dans ce conteneur : sinon d'autres touches bougeraient avec lui
+		local count = 0
+		for _, c in ipairs(t:GetDescendants()) do
+			if c:IsA("GuiObject") and c.Visible and c ~= obj and not obj:IsAncestorOf(c) and not c:IsAncestorOf(obj) then
+				count = count + 1
+			end
+		end
+		if count > 0 then return nil end
+		return t
 	end
 
 	local function showStatus()
@@ -4102,7 +4167,7 @@ local hudOk, hudErr = pcall(function()
 		end
 		local state = remember(selected)
 		status.Text = selected.Name .. " | Transparence +" .. math.floor(state.fade*100 + 0.5) .. "%"
-			.. (managed(selected) and " | Deplace le groupe" or "")
+			.. (managed(selected) and " | Case rangee par le jeu" or "")
 	end
 
 	local function applyFade(state)
@@ -4137,7 +4202,7 @@ local hudOk, hudErr = pcall(function()
 			end
 			layoutSaved.__locked = lockedPaths
 			for path in pairs(layoutSaved) do
-				if path ~= "__locked" then layoutNames[string.match(path, "([^%.]+)$") or path] = true end
+				if path ~= "__locked" then layoutNames[((string.match(path, "([^%.]+)$") or path):gsub("#%d+$", ""))] = true end
 			end
 		end
 	end
@@ -4158,6 +4223,7 @@ local hudOk, hudErr = pcall(function()
 		local rec = layoutSaved[pathOf(obj)]
 		if not rec or not obj.Parent or excluded[obj] or lockedPaths[pathOf(obj)] or autoLocked(obj) then return end
 		local state = remember(obj)
+		unclip(obj)
 		if type(rec.size) == "table" and #rec.size == 4 then
 			state.wantSize = UDim2.new(rec.size[1], rec.size[2], rec.size[3], rec.size[4])
 			state.scale = tonumber(rec.scale) or 1
@@ -4177,6 +4243,7 @@ local hudOk, hudErr = pcall(function()
 		local state = saved[obj]
 		if not state then return end
 		state.wantPos, state.wantSize = nil, nil
+		if state.conn then state.conn:Disconnect() state.conn = nil end
 		if obj.Parent then
 			obj.Position = state.position
 			obj.Size = state.size
@@ -4192,6 +4259,7 @@ local hudOk, hudErr = pcall(function()
 
 	local function restoreAll()
 		for obj in pairs(saved) do restore(obj) end
+		reclipAll()
 		-- aussi les réglages mémorisés (fichier chargé) des boutons qui n'existent pas en ce moment : sinon ils se
 		-- ré-appliquaient tout seuls quand le bouton réapparaissait, et le reset ne servait à rien
 		for path in pairs(layoutSaved) do
@@ -4238,7 +4306,14 @@ local hudOk, hudErr = pcall(function()
 		saveLayout()
 		closeEditor()
 	end)
-	control("Reset touche", 0, 1, function() if selected then restore(selected); showStatus() end end)
+	control("Reset touche", 0, 1, function()
+		if selected then
+			local moved = moveOf[selected]
+			if moved then restore(moved); moveOf[selected] = nil end
+			restore(selected)
+			showStatus()
+		end
+	end)
 	control("Reset tout", 1, 1, function() restoreAll(); showStatus() end)
 	control("Desel.", 2, 1, function() selected = nil; showStatus() end)
 	control("Plus petit", 0, 2, function() resize(0.9) end)
@@ -4281,8 +4356,12 @@ local hudOk, hudErr = pcall(function()
 				target = moveTarget(obj)
 				if not target then status.Text = obj.Name .. " | Position imposee par le jeu" return end
 				remember(target)
-				status.Text = obj.Name .. " | Deplace le groupe : " .. target.Name
+				moveOf[obj] = target
+				status.Text = obj.Name .. " | Deplace son cadre : " .. target.Name
+			else
+				moveOf[obj] = nil
 			end
+			unclip(target)
 			local p = target.Parent
 			local parentSize = p and p:IsA("GuiBase2d") and p.AbsoluteSize or layer.AbsoluteSize
 			if parentSize.X <= 0 or parentSize.Y <= 0 then return end
@@ -4312,7 +4391,9 @@ local hudOk, hudErr = pcall(function()
 				h.Position = UDim2.fromOffset(pos.X, pos.Y)
 				h.Size = UDim2.fromOffset(size.X, size.Y)
 				h.BackgroundColor3 = obj == selected and Color3.fromRGB(60, 220, 100) or Color3.fromRGB(75, 170, 255)
-				h.ZIndex = obj == selected and 12 or math.clamp(obj.ZIndex, 1, 10)
+				-- le plus petit bouton est au-dessus : un petit bouton posé sur un grand cadre se choisit lui, pas le cadre
+				local area = size.X * size.Y
+				h.ZIndex = obj == selected and 12 or (area < 4000 and 10 or area < 10000 and 8 or area < 30000 and 6 or area < 100000 and 4 or 2)
 			end
 		end
 	end))
@@ -4349,6 +4430,7 @@ local hudOk, hudErr = pcall(function()
 		excluded[obj] = true
 		layoutSaved[pathOf(obj)] = nil
 		state.wantPos, state.wantSize = nil, nil
+		if state.conn then state.conn:Disconnect() state.conn = nil end
 		pcall(function()
 			obj.Position = state.position
 			obj.Size = state.size
@@ -4369,6 +4451,7 @@ local hudOk, hudErr = pcall(function()
 		local now = os.clock()
 		for obj, state in pairs(saved) do
 			if not obj.Parent then
+				if state.conn then state.conn:Disconnect() state.conn = nil end
 				saved[obj] = nil -- détruit par le jeu : son réglage reste dans layoutSaved et sera ré-appliqué au nouveau bouton
 			else
 				-- éléments apparus dans le bouton depuis (icône d'arme recréée...) : leur transparence d'origine est retenue aussi
