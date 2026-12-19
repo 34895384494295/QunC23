@@ -15,6 +15,167 @@ do
 	end
 end
 
+-- Licence par clé : chaque clé est liée à UN compte Roblox (son UserId) et a une date de fin (1 jour, 1 semaine, 1 mois ou à vie). Elle
+-- est mémorisée dans "Mulba_key.txt" : tant qu'elle est valable, plus rien n'est demandé. Expirée ou faite pour un autre compte : la fenêtre
+-- de saisie revient. Les clés se génèrent dans l'onglet « Admin », qui n'existe que sur le PC où se trouve le fichier "Mulba_admin.txt".
+-- Limite : tout est vérifié DANS ce fichier (le secret aussi) ; sans serveur, ce n'est qu'un verrou simple, pas une vraie sécurité.
+shared.MulbaKeyOk = false
+shared.MulbaKeyTools = nil
+do
+	local SECRET = "c09904199fd13405ee4844b8"
+	local ADMIN_CODE = "6F6F5B127FAC3626"
+	local KEY_FILE = "Mulba_key.txt"
+	local ADMIN_FILE = "Mulba_admin.txt"
+	local lp = game:GetService("Players").LocalPlayer
+	local function mix(text, seed)
+		local h = seed
+		for i = 1, #text do
+			h = (bit32.bxor(h, string.byte(text, i)) * 65599 + i) % 4294967296
+		end
+		h = bit32.bxor(h, bit32.rshift(h, 15))
+		h = (h * 1103515 + 12345) % 4294967296
+		return string.format("%08X", bit32.bxor(h, bit32.rshift(h, 13)))
+	end
+	local function tagOf(a, b)
+		local payload = a .. "|" .. b
+		return mix(SECRET .. payload, 5381) .. mix(payload .. SECRET, 33)
+	end
+	local DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+	local function b36(n)
+		if n == 0 then return "0" end
+		local out = ""
+		while n > 0 do
+			local d = n % 36
+			out = string.sub(DIGITS, d + 1, d + 1) .. out
+			n = (n - d) / 36
+		end
+		return out
+	end
+	local function nowMin()
+		local okT, t = pcall(function() return workspace:GetServerTimeNow() end)
+		return math.floor(((okT and t) or os.time()) / 60)
+	end
+	-- renvoie ok, raison
+	local function check(text)
+		text = string.gsub(tostring(text or ""), "%s", "")
+		local a, b, tag = string.match(text, "^[Mm][Uu][Ll][Bb][Aa]%-(%w+)%-(%w+)%-(%x+)$")
+		if not a then return false, "Clé invalide" end
+		if string.upper(tag) ~= tagOf(string.lower(a), string.lower(b)) then return false, "Clé invalide" end
+		if tonumber(string.lower(a), 36) ~= lp.UserId then return false, "Clé faite pour un autre compte" end
+		local expiry = tonumber(string.lower(b), 36)
+		if expiry ~= 0 and nowMin() > expiry then return false, "Clé expirée" end
+		return true, "ok"
+	end
+	local DURATIONS = { ["1 jour"] = 1440, ["1 semaine"] = 10080, ["1 mois"] = 43200, ["A vie"] = 0 }
+	local function make(userId, durationName)
+		local minutes = DURATIONS[durationName]
+		if minutes == nil or not userId then return nil end
+		local a = b36(userId)
+		local b = b36(minutes == 0 and 0 or (nowMin() + minutes))
+		return "MULBA-" .. a .. "-" .. b .. "-" .. tagOf(a, b)
+	end
+	local okAdmin, adminText = pcall(function()
+		return readfile and isfile and isfile(ADMIN_FILE) and readfile(ADMIN_FILE) or nil
+	end)
+	local isAdmin = okAdmin and adminText ~= nil and string.gsub(adminText, "%s", "") == ADMIN_CODE
+	if isAdmin then
+		shared.MulbaKeyTools = { make = make, check = check }
+		shared.MulbaKeyOk = true
+	else
+		local okRead, saved = pcall(function() return readfile and isfile and isfile(KEY_FILE) and readfile(KEY_FILE) or nil end)
+		if okRead and saved and check(saved) then
+			shared.MulbaKeyOk = true
+		else
+			local result = nil -- "ok" ou "quit"
+			local okGui = pcall(function()
+				local parent
+				local okHui, hui = pcall(function() return gethui and gethui() or nil end)
+				if okHui and typeof(hui) == "Instance" then parent = hui end
+				if not parent then
+					local okCore, core = pcall(function() return game:GetService("CoreGui") end)
+					if okCore then parent = core end
+				end
+				if not parent then parent = lp:WaitForChild("PlayerGui") end
+				local gui = Instance.new("ScreenGui")
+				gui.Name = "MulbaKey"
+				gui.ResetOnSpawn = false
+				gui.IgnoreGuiInset = true
+				gui.DisplayOrder = 1000
+				gui.Parent = parent
+				local frame = Instance.new("Frame")
+				frame.Size = UDim2.fromOffset(300, 170)
+				frame.Position = UDim2.new(0.5, -150, 0.5, -85)
+				frame.BackgroundColor3 = Color3.fromRGB(18, 14, 28)
+				frame.BorderSizePixel = 0
+				frame.Parent = gui
+				local fc = Instance.new("UICorner") fc.CornerRadius = UDim.new(0, 10) fc.Parent = frame
+				local fs = Instance.new("UIStroke") fs.Color = Color3.fromRGB(150, 70, 235) fs.Thickness = 2 fs.Parent = frame
+				local function label(text, y, size, color)
+					local l = Instance.new("TextLabel")
+					l.BackgroundTransparency = 1
+					l.Size = UDim2.new(1, -20, 0, 20)
+					l.Position = UDim2.fromOffset(10, y)
+					l.Font = Enum.Font.GothamBold
+					l.TextSize = size
+					l.TextColor3 = color
+					l.Text = text
+					l.Parent = frame
+					return l
+				end
+				label("Mulba - Activation", 8, 16, Color3.fromRGB(215, 140, 255))
+				local status = label("Entre ta clé", 32, 12, Color3.fromRGB(200, 200, 215))
+				local box = Instance.new("TextBox")
+				box.Size = UDim2.new(1, -30, 0, 32)
+				box.Position = UDim2.fromOffset(15, 62)
+				box.BackgroundColor3 = Color3.fromRGB(34, 28, 52)
+				box.BorderSizePixel = 0
+				box.ClearTextOnFocus = false
+				box.PlaceholderText = "Clé"
+				box.Text = ""
+				box.Font = Enum.Font.Gotham
+				box.TextSize = 14
+				box.TextColor3 = Color3.new(1, 1, 1)
+				box.PlaceholderColor3 = Color3.fromRGB(140, 130, 160)
+				box.Parent = frame
+				local bc = Instance.new("UICorner") bc.CornerRadius = UDim.new(0, 6) bc.Parent = box
+				local function button(text, x, w, color)
+					local b = Instance.new("TextButton")
+					b.Size = UDim2.fromOffset(w, 32)
+					b.Position = UDim2.fromOffset(x, 112)
+					b.BackgroundColor3 = color
+					b.BorderSizePixel = 0
+					b.Font = Enum.Font.GothamBold
+					b.TextSize = 14
+					b.TextColor3 = Color3.new(1, 1, 1)
+					b.Text = text
+					b.Parent = frame
+					local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 6) c.Parent = b
+					return b
+				end
+				local activate = button("Activer", 15, 170, Color3.fromRGB(120, 55, 205))
+				local quit = button("Quitter", 195, 90, Color3.fromRGB(70, 60, 90))
+				local function try()
+					local okKey, why = check(box.Text)
+					if okKey then
+						pcall(function() if writefile then writefile(KEY_FILE, (string.gsub(box.Text, "%s", ""))) end end)
+						result = "ok"
+					else
+						status.Text = why
+						status.TextColor3 = Color3.fromRGB(255, 110, 110)
+					end
+				end
+				activate.MouseButton1Click:Connect(try)
+				box.FocusLost:Connect(function(enter) if enter then try() end end)
+				quit.MouseButton1Click:Connect(function() result = "quit" end)
+				while not result do task.wait(0.1) end
+				gui:Destroy()
+			end)
+			shared.MulbaKeyOk = okGui and result == "ok"
+		end
+	end
+end
+if not shared.MulbaKeyOk then return end
+
 -- Diagnostic de lancement : une notification à l'écran dit que le script démarre, et la première erreur (rouge en console)
 -- des 25 premières secondes s'affiche aussi à l'écran. Si rien ne s'affiche du tout, le script n'a pas pu démarrer.
 do
@@ -45,6 +206,7 @@ local TweenService = game:GetService("TweenService")
 local function quietLog() end
 
 local Config = {
+	Debug = false, -- true : le script écrit ses messages dans la console (sinon rien n'est affiché)
 	Enabled = true, -- ESP
 	ToggleKey = Enum.KeyCode.RightShift, -- toggles ESP
 	Intro = true, -- effet de lancement : un contour violet fait le tour de l'écran, puis le menu s'ouvre (false = désactivé)
@@ -240,6 +402,9 @@ local Config = {
 	SpeedMin = 1,
 	SpeedMax = 500,
 }
+Config.Log = function(...)
+	if Config.Debug == true then print(...) end
+end
 
 -- Device-specific ESP sizing, calculated once at startup.
 -- Touch-only devices use compact visuals; keyboard/mouse devices use larger visuals.
@@ -282,7 +447,7 @@ local function resolveContainer()
 end
 
 local rootParent = resolveContainer()
-print("[ESP] etape 1/4 : demarrage")
+Config.Log("[ESP] etape 1/4 : demarrage")
 
 local container = Instance.new("Folder")
 container.Name = "WrenchEsp"
@@ -819,7 +984,7 @@ local function trackPlayer(player)
 			local ok, err = pcall(buildVisuals, player, character)
 			conns.busy = nil
 			if not ok then
-				warn("[ESP] fiche de " .. player.Name .. " : " .. tostring(err))
+				Config.Log("[ESP] fiche de " .. player.Name .. " : " .. tostring(err))
 			end
 		end)
 	end
@@ -885,7 +1050,7 @@ local chamsDraw = function(entry, root, vivid) -- (hors de la boucle principale 
 			entry.ChamsHl = hl
 			if not entry.ChamsLogged then
 				entry.ChamsLogged = true
-				print("[ESP] chams : highlight cree pour " .. tostring(entry.Player and entry.Player.Name))
+				Config.Log("[ESP] chams : highlight cree pour " .. tostring(entry.Player and entry.Player.Name))
 			end
 		end
 		if entry.Character and hl.Parent ~= entry.Character then hl.Parent = entry.Character end
@@ -1145,7 +1310,7 @@ local function updateCornerBox(entry, camera, color)
 					for name, value in pairs(src:GetAttributes()) do
 						if type(value) == "number" then table.insert(names, name .. "=" .. tostring(value)) end
 					end
-					print("[ESP] attributs numeriques (" .. label .. ", " .. entry.Player.Name .. ") : " .. table.concat(names, ", "))
+					Config.Log("[ESP] attributs numeriques (" .. label .. ", " .. entry.Player.Name .. ") : " .. table.concat(names, ", "))
 				end
 			end
 			if entry.ArmorName and entry.ArmorSrc and entry.ArmorSrc.Parent then
@@ -1493,7 +1658,7 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			-- perso déchargé par le jeu (streaming) : on note à quelle distance, pour comprendre la coupure
 			if Config.Enabled and entry.LastDist and humanoid.Health > 0 and (not entry.Character.Parent or not root.Parent) and now - (Config.StreamLogAt or 0) > 5 then
 				Config.StreamLogAt = now
-				print(string.format("[ESP] %s decharge par le jeu (streaming) vers %d m", player.Name, math.floor(entry.LastDist)))
+				Config.Log(string.format("[ESP] %s decharge par le jeu (streaming) vers %d m", player.Name, math.floor(entry.LastDist)))
 			end
 			setVisible(entry, false)
 			continue
@@ -2623,7 +2788,7 @@ local function silentReport()
 		))
 	end
 	local text = table.concat(out, "\n")
-	print(text)
+	Config.Log(text)
 	if setclipboard then
 		pcall(setclipboard, text)
 	end
@@ -3895,7 +4060,7 @@ Config.SpinSkin = false
 Config.SpinReal = false
 Config.BlackSkin = false
 Config.MonkeySkin = false
-print("[ESP] box : " .. (Config.BoxFixed ~= false and ("taille fixe " .. tostring(Config.EspMobile and Config.BoxFixedMobile or Config.BoxFixedPc) .. " px, la meme de pres comme de loin") or "taille suivant la distance"))
+Config.Log("[ESP] box : " .. (Config.BoxFixed ~= false and ("taille fixe " .. tostring(Config.EspMobile and Config.BoxFixedMobile or Config.BoxFixedPc) .. " px, la meme de pres comme de loin") or "taille suivant la distance"))
 -- Téléphone : essaie d'élargir le rayon de chargement des joueurs (le jeu / le moteur peut refuser : alors rien ne change)
 if Config.EspMobile then
 	task.spawn(function()
@@ -3909,7 +4074,7 @@ if Config.EspMobile then
 			if not reported then
 				reported = true
 				local okGet, now = pcall(function() return ws.StreamingTargetRadius end)
-				print("[ESP] rayon de chargement : " .. (okSet and "reglage envoye" or ("refuse (" .. tostring(errSet) .. ")")) .. ", valeur actuelle " .. tostring(okGet and now or "?"))
+				Config.Log("[ESP] rayon de chargement : " .. (okSet and "reglage envoye" or ("refuse (" .. tostring(errSet) .. ")")) .. ", valeur actuelle " .. tostring(okGet and now or "?"))
 			end
 			task.wait(10)
 		end
@@ -3921,7 +4086,7 @@ Config.FreeCam = false -- never start with the camera detached
 -- Panel: small, dark, draggable, collapsible.
 ------------------------------------------------------------------------------------------------
 
-print("[ESP] etape 2/4 : ESP et combat charges, construction du menu")
+Config.Log("[ESP] etape 2/4 : ESP et combat charges, construction du menu")
 local buttonGui = Instance.new("ScreenGui")
 buttonGui.Name = "WrenchEspPanel"
 buttonGui.ResetOnSpawn = false
@@ -4469,6 +4634,7 @@ addTab("Combat")
 addToggle(1, "Aimbot", "Aimbot")
 addToggle(2, "Silent aim", "SilentAim")
 addToggle(3, "Silent aim FOV", "SilentAimShowCircle", "SilentAimFov")
+addNumberBox(12, "Distance max du tir (m)", "SilentAimMaxDistance", 10, 20000)
 addToggle(4, "No recoil + spread", "NoRecoil")
 addToggle(5, "Instant reload", "InstantReload")
 addToggle(6, "Rapid fire", "RapidFire", "RapidFireMultiplier")
@@ -4645,7 +4811,7 @@ local hudOk, hudErr = pcall(function()
 			end
 		end
 		autoCache[obj] = found
-		if found then print("[HUD] bouton à flèche verte verrouillé (place d'origine) : " .. pathOf(obj)) end
+		if found then Config.Log("[HUD] bouton à flèche verte verrouillé (place d'origine) : " .. pathOf(obj)) end
 		return found
 	end
 
@@ -4824,11 +4990,11 @@ local hudOk, hudErr = pcall(function()
 			if obj.Parent then record(obj) end
 		end
 		if not (writefile and typeof(writefile) == "function") then
-			print("[HUD] writefile indisponible : la disposition ne sera pas gardée après redémarrage")
+			Config.Log("[HUD] writefile indisponible : la disposition ne sera pas gardée après redémarrage")
 			return false
 		end
 		local ok, err = pcall(function() writefile(HUD_FILE, game:GetService("HttpService"):JSONEncode(layoutSaved)) end)
-		print(ok and "[HUD] disposition sauvegardée" or ("[HUD] échec de sauvegarde : " .. tostring(err)))
+		Config.Log(ok and "[HUD] disposition sauvegardée" or ("[HUD] échec de sauvegarde : " .. tostring(err)))
 		return ok
 	end
 	local function applyLayout(obj)
@@ -4939,7 +5105,7 @@ local hudOk, hudErr = pcall(function()
 		excluded[obj] = true
 		if handles[obj] then handles[obj]:Destroy(); handles[obj] = nil end
 		selected = nil
-		print("[HUD] verrouillé : " .. path)
+		Config.Log("[HUD] verrouillé : " .. path)
 		status.Text = "Verrouillé : " .. obj.Name
 	end)
 
@@ -4959,7 +5125,7 @@ local hudOk, hudErr = pcall(function()
 		h.InputBegan:Connect(function(input)
 			if drag or not editing or not isGameButton(obj) then return end
 			if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-			if selected ~= obj then print("[HUD] sélection : " .. pathOf(obj)) end
+			if selected ~= obj then Config.Log("[HUD] sélection : " .. pathOf(obj)) end
 			selected = obj
 			remember(obj)
 			showStatus()
@@ -5055,7 +5221,7 @@ local hudOk, hudErr = pcall(function()
 		saved[obj] = nil
 		if handles[obj] then handles[obj]:Destroy(); handles[obj] = nil end
 		if selected == obj then selected = nil end
-		print("[HUD] élément géré par le jeu, laissé tranquille : " .. pathOf(obj))
+		Config.Log("[HUD] élément géré par le jeu, laissé tranquille : " .. pathOf(obj))
 	end
 
 	local function pinStep()
@@ -5153,10 +5319,11 @@ local hudOk, hudErr = pcall(function()
 		overlay:Destroy()
 	end })
 end)
-if not hudOk then print("[HUD] erreur au chargement (le menu continue sans le Mobile HUD) : " .. tostring(hudErr)) end
+if not hudOk then Config.Log("[HUD] erreur au chargement (le menu continue sans le Mobile HUD) : " .. tostring(hudErr)) end
 end
 
 addTab("Config")
+addToggle(1, "Debug console (messages du script)", "Debug")
 addButton(0, "Copy shot report", function()
 	silentReport()
 	return true
@@ -5189,7 +5356,7 @@ addButton(4, "Rapport argent (copie)", function()
 			table.insert(lines, string.format("   TOTAL avec objets = %s%s | ARGENT LIQUIDE SEUL = %s", tostring(worth), estimated and " (estime)" or "", tostring(cashWorth)))
 		end
 		local report = table.concat(lines, "\n")
-		print(report)
+		Config.Log(report)
 		if setclipboard then pcall(setclipboard, report) end
 		return report
 	end
@@ -5213,7 +5380,48 @@ addButton(3, "Defaults (this session)", function()
 	return true
 end)
 
-print("[ESP] etape 3/4 : onglets construits")
+-- Onglet « Admin » : n'existe que si la licence a reconnu le PC administrateur (fichier Mulba_admin.txt). Génère des clés liées à un compte.
+if shared.MulbaKeyTools then
+	addTab("Admin")
+	Config.AdminDuration = Config.AdminDuration or "1 jour"
+	local targetBox, outBox
+	local function textRow(order, placeholder)
+		local box = Instance.new("TextBox")
+		box.Size = UDim2.new(1, 0, 0, 28)
+		box.BackgroundColor3 = Color3.new(1, 1, 1)
+		box.BorderSizePixel = 0
+		box.ClearTextOnFocus = false
+		box.PlaceholderText = placeholder
+		box.Text = ""
+		box.TextSize = 13
+		box.Font = Enum.Font.GothamBold
+		box.TextColor3 = Color3.new(0, 0, 0)
+		box.LayoutOrder = order
+		box.Parent = rowParent
+		corner(box, 7)
+		return box
+	end
+	targetBox = textRow(1, "Pseudo Roblox ou UserId du joueur")
+	addChoice(2, "Durée de la clé", "AdminDuration", { "1 jour", "1 semaine", "1 mois", "A vie" })
+	addButton(3, "Générer la clé (copie)", function()
+		local text = string.gsub(targetBox.Text, "%s", "")
+		if text == "" then outBox.Text = "Entre un pseudo ou un UserId" return false end
+		local userId = tonumber(text)
+		if not userId then
+			local okId, id = pcall(function() return Players:GetUserIdFromNameAsync(text) end)
+			if not okId or not id then outBox.Text = "Pseudo introuvable" return false end
+			userId = id
+		end
+		local key = shared.MulbaKeyTools.make(userId, Config.AdminDuration)
+		if not key then return false end
+		outBox.Text = key
+		if setclipboard then pcall(setclipboard, key) end
+		return true
+	end)
+	outBox = textRow(4, "La clé générée apparaît ici")
+end
+
+Config.Log("[ESP] etape 3/4 : onglets construits")
 -- The menu opens on Combat.
 selectTab(tabs[2] or tabs[1])
 rowParent = body
@@ -5590,9 +5798,9 @@ do local okUi, errUi = pcall(function()
 			if main then main.Parent = nil end
 		end
 		local okRows, errRows = pcall(styleRows, pc)
-		if not okRows then warn("[ESP] styleRows : " .. tostring(errRows)) end
+		if not okRows then Config.Log("[ESP] styleRows : " .. tostring(errRows)) end
 		local okFonts, errFonts = pcall(styleFonts, pc)
-		if not okFonts then warn("[ESP] styleFonts : " .. tostring(errFonts)) end
+		if not okFonts then Config.Log("[ESP] styleFonts : " .. tostring(errFonts)) end
 		selectTab(tabs.current or tabs[2] or tabs[1]) -- remet les couleurs des icônes selon l'onglet choisi
 		task.defer(function()
 			local view = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
@@ -5674,7 +5882,7 @@ do local okUi, errUi = pcall(function()
 			bannerImg.Visible = true
 			bannerTitle.Visible = false
 		else
-			warn("[ESP] banniere Girls : " .. tostring(asset))
+			Config.Log("[ESP] banniere Girls : " .. tostring(asset))
 		end
 	end)
 	-- déplacement du menu en tirant la bannière
@@ -5999,13 +6207,13 @@ do local okUi, errUi = pcall(function()
 				intro:Destroy()
 			end)
 			if not okIntro then
-				warn("[ESP] intro : " .. tostring(errIntro))
+				Config.Log("[ESP] intro : " .. tostring(errIntro))
 				pcall(function() panel.Visible = true end)
 			end
 		end)
 	end
-	print("[ESP] interface prete")
-end) if not okUi then warn("[ESP] interface : " .. tostring(errUi)) pcall(function() panel.Visible = true end) end end
+	Config.Log("[ESP] interface prete")
+end) if not okUi then Config.Log("[ESP] interface : " .. tostring(errUi)) pcall(function() panel.Visible = true end) end end
 
 -- Collapse hides the whole panel and leaves a small round button where it was, to bring it back.
 local reopen = Instance.new("TextButton")
@@ -6234,7 +6442,7 @@ do
 			end
 			if not seenAnims[id] then
 				seenAnims[id] = true
-				print(("[ANIM] %s | %s | priorite %s | %s"):format(track.Name, tostring(id), tostring(track.Priority), block and "BLOQUEE" or "laissee"))
+				Config.Log(("[ANIM] %s | %s | priorite %s | %s"):format(track.Name, tostring(id), tostring(track.Priority), block and "BLOQUEE" or "laissee"))
 			end
 			if block then track:Stop(0) end
 		end
@@ -6386,11 +6594,11 @@ do
 								table.insert(list, root)
 								for _, d in ipairs(list) do
 									if d:IsA("MeshPart") then
-										print(("[Costume] MeshPart %s | mesh=%s | texture=%s"):format(d.Name, tostring(d.MeshId), tostring(d.TextureID)))
+										Config.Log(("[Costume] MeshPart %s | mesh=%s | texture=%s"):format(d.Name, tostring(d.MeshId), tostring(d.TextureID)))
 									elseif d:IsA("SpecialMesh") then
-										print(("[Costume] SpecialMesh %s | mesh=%s | texture=%s"):format(d.Name, tostring(d.MeshId), tostring(d.TextureId)))
+										Config.Log(("[Costume] SpecialMesh %s | mesh=%s | texture=%s"):format(d.Name, tostring(d.MeshId), tostring(d.TextureId)))
 									elseif d:IsA("SurfaceAppearance") then
-										print(("[Costume] SurfaceAppearance | color=%s | normal=%s"):format(tostring(d.ColorMap), tostring(d.NormalMap)))
+										Config.Log(("[Costume] SurfaceAppearance | color=%s | normal=%s"):format(tostring(d.ColorMap), tostring(d.NormalMap)))
 									end
 								end
 								if root:IsA("Accessory") then
@@ -6422,9 +6630,9 @@ do
 							assert(built > 0, "aucune pièce du costume n'a pu être posée")
 						end)
 						if ok then
-							print("[Costume] costume pose : " .. built .. " element(s)")
+							Config.Log("[Costume] costume pose : " .. built .. " element(s)")
 						else
-							print("[Costume] impossible : " .. tostring(err))
+							Config.Log("[Costume] impossible : " .. tostring(err))
 						end
 					end)
 				elseif type(assetIds()) == "table" and #assetIds() > 0 then
@@ -6448,15 +6656,15 @@ do
 											local detail = ""
 											if mesh:IsA("MeshPart") then detail = " | mesh=" .. tostring(mesh.MeshId) .. " | texture=" .. tostring(mesh.TextureID)
 											elseif mesh:IsA("SpecialMesh") then detail = " | mesh=" .. tostring(mesh.MeshId) .. " | texture=" .. tostring(mesh.TextureId) end
-											print(("[Singe] contenu tete : %s %s%s"):format(mesh.ClassName, mesh.Name, detail))
+											Config.Log(("[Singe] contenu tete : %s %s%s"):format(mesh.ClassName, mesh.Name, detail))
 											-- la tête peut être un MeshPart ou une Part avec SpecialMesh, de n'importe quel nom : on prend la première
 											if not headBuilt and mesh:IsA("BasePart") and mesh.Parent ~= nil and (mesh:IsA("MeshPart") or mesh:FindFirstChildOfClass("SpecialMesh")) then
 												limb = head
 											end
 										end
-										if mesh:IsA("MeshPart") and not limb then print("[Singe] piece sans membre correspondant : " .. mesh.Name) end
+										if mesh:IsA("MeshPart") and not limb then Config.Log("[Singe] piece sans membre correspondant : " .. mesh.Name) end
 										if mesh:IsA("MeshPart") and mesh.MeshId == "" and limb then
-											print("[Singe] piece sans mesh ignoree (ton membre d'origine reste visible) : " .. mesh.Name)
+											Config.Log("[Singe] piece sans mesh ignoree (ton membre d'origine reste visible) : " .. mesh.Name)
 										elseif limb and limb:IsA("BasePart") and limb.Name ~= "HumanoidRootPart" and mesh:IsA("BasePart") then
 											local clone = mesh:Clone()
 											for _, child in ipairs(clone:GetChildren()) do
@@ -6476,7 +6684,7 @@ do
 											local isMeshPart = clone:IsA("MeshPart")
 											local hasLook = clone:FindFirstChildOfClass("SurfaceAppearance") ~= nil or (isMeshPart and clone.TextureID ~= "") or clone:FindFirstChildOfClass("SpecialMesh") ~= nil
 											if not hasLook then clone.Color = femme() and SKIN_TONE or FUR end
-											print(("[Singe] pose %s (%s) | surface=%s"):format(clone.Name, clone.ClassName, tostring(clone:FindFirstChildOfClass("SurfaceAppearance") ~= nil)))
+											Config.Log(("[Singe] pose %s (%s) | surface=%s"):format(clone.Name, clone.ClassName, tostring(clone:FindFirstChildOfClass("SurfaceAppearance") ~= nil)))
 											local weld = Instance.new("WeldConstraint")
 											weld.Part0 = limb
 											weld.Part1 = clone
@@ -6495,10 +6703,10 @@ do
 							assert(built > 0, "aucune partie du bundle ne correspond aux membres de ton perso")
 							if not headBuilt then
 								if femme() then
-									print("[Singe] tete du bundle introuvable : ta tete d'origine reste visible")
+									Config.Log("[Singe] tete du bundle introuvable : ta tete d'origine reste visible")
 									head.LocalTransparencyModifier = 0
 								else
-									print("[Singe] tete du bundle introuvable : tete de singe dessinee a la place")
+									Config.Log("[Singe] tete du bundle introuvable : tete de singe dessinee a la place")
 									monkeyHead(head)
 								end
 							end
@@ -6514,9 +6722,9 @@ do
 									end
 								end
 							end
-							print("[Singe] vrai skin du catalogue pose : " .. built .. " parties")
+							Config.Log("[Singe] vrai skin du catalogue pose : " .. built .. " parties")
 						elseif not ok then
-							print("[Singe] skin du catalogue impossible (" .. tostring(err) .. ") : corps de singe dessine a la place")
+							Config.Log("[Singe] skin du catalogue impossible (" .. tostring(err) .. ") : corps de singe dessine a la place")
 							if cachedChar == character and wanted() and head.Parent and torso.Parent then
 								restore()
 								apply(character, head, torso)
@@ -6539,7 +6747,7 @@ do
 			end
 			if fixed > 0 and not warnedFix then
 				warnedFix = true
-				print(("[Costume] %d partie(s) de ton corps etaient rendues invisibles : remises visibles (SelfGhost=%s, StayUpright=%s)"):format(fixed, tostring(Config.SelfGhost), tostring(Config.StayUpright)))
+				Config.Log(("[Costume] %d partie(s) de ton corps etaient rendues invisibles : remises visibles (SelfGhost=%s, StayUpright=%s)"):format(fixed, tostring(Config.SelfGhost), tostring(Config.StayUpright)))
 			end
 		elseif #extra > 0 and os.clock() - lastCheck > 0.5 then
 			lastCheck = os.clock()
@@ -6912,10 +7120,10 @@ do
 					table.insert(tankParts, model)
 				end)
 				if not ok then
-					print("[Char] modele du catalogue impossible (" .. tostring(err) .. ") : char dessine a la place")
+					Config.Log("[Char] modele du catalogue impossible (" .. tostring(err) .. ") : char dessine a la place")
 					if currentModel == model_ then procedural() end
 				else
-					print("[Char] modele du catalogue pose : " .. tostring(assetId))
+					Config.Log("[Char] modele du catalogue pose : " .. tostring(assetId))
 				end
 			end)
 		else
@@ -6972,13 +7180,13 @@ do
 			if currentModel then removeTank() end
 			if not warnedNoModel then
 				warnedNoModel = true
-				print("[Char] siege " .. seat:GetFullName() .. " : aucun Model de voiture trouve")
+				Config.Log("[Char] siege " .. seat:GetFullName() .. " : aucun Model de voiture trouve")
 			end
 			return
 		end
 		if model ~= currentModel or builtCfg ~= Config.VehicleStyle then
 			removeTank()
-			print("[Char] voiture detectee : " .. model:GetFullName() .. " (siege " .. seat.Name .. ")")
+			Config.Log("[Char] voiture detectee : " .. model:GetFullName() .. " (siege " .. seat.Name .. ")")
 			buildTank(seat, model)
 		elseif os.clock() - lastCheck > 0.5 then
 			lastCheck = os.clock()
@@ -8003,7 +8211,7 @@ local function getGalaxyContent()
 		galaxyContent = content
 		return content
 	end
-	print("[Galaxy] texture impossible (" .. tostring(content) .. ") : effet de couleur a la place")
+	Config.Log("[Galaxy] texture impossible (" .. tostring(content) .. ") : effet de couleur a la place")
 	return nil
 end
 shared.WrenchGalaxyContent = getGalaxyContent -- utilisé aussi par le véhicule (bloc plus haut dans le fichier)
@@ -8058,7 +8266,7 @@ do
 			for _, part in ipairs(character:GetDescendants()) do
 				if part:IsA("BasePart") and count < 70 then
 					count = count + 1
-					print(("[Galaxy-DUMP] %s | %s | transp %.2f | taille %.1f %.1f %.1f"):format(part.ClassName, part:GetFullName(), part.Transparency, part.Size.X, part.Size.Y, part.Size.Z))
+					Config.Log(("[Galaxy-DUMP] %s | %s | transp %.2f | taille %.1f %.1f %.1f"):format(part.ClassName, part:GetFullName(), part.Transparency, part.Size.X, part.Size.Y, part.Size.Z))
 				end
 			end
 		end
@@ -8070,7 +8278,7 @@ do
 		end
 		local onlyBody = Config.GalaxyOnlyBody and bodyHits >= 5
 		if Config.GalaxyOnlyBody and not onlyBody then
-			print("[Galaxy] membres standard introuvables (" .. bodyHits .. ") : rien n'est cache")
+			Config.Log("[Galaxy] membres standard introuvables (" .. bodyHits .. ") : rien n'est cache")
 		end
 		-- objets collés à ton corps mais rangés hors du perso (sac, accessoires du jeu) : cachés aussi, sauf en véhicule
 		local hum = character:FindFirstChildOfClass("Humanoid")
@@ -8093,7 +8301,7 @@ do
 							if t < 1 then
 								other.Transparency = 1
 								remember(function() other.Transparency = t end)
-								print("[Galaxy] objet colle au perso cache : " .. other:GetFullName())
+								Config.Log("[Galaxy] objet colle au perso cache : " .. other:GetFullName())
 							end
 						end
 					end
@@ -8144,9 +8352,9 @@ do
 				local oldColor, oldMat = d.Color, d.Material
 				d.Color, d.Material = Color3.fromRGB(70, 30, 150), Enum.Material.Neon
 				remember(function() d.Color = oldColor d.Material = oldMat end)
-				print("[Galaxy] union colore : " .. d:GetFullName())
+				Config.Log("[Galaxy] union colore : " .. d:GetFullName())
 			elseif d:IsA("Part") and d.Name ~= "HumanoidRootPart" and not d:FindFirstChildOfClass("SpecialMesh") then
-				if d.Parent ~= character then print("[Galaxy] piece habillee : " .. d:GetFullName()) end
+				if d.Parent ~= character then Config.Log("[Galaxy] piece habillee : " .. d:GetFullName()) end
 				for _, face in ipairs(Enum.NormalId:GetEnumItems()) do
 					local decal = Instance.new("Decal")
 					decal.Name = "WrenchGalaxy"
@@ -8208,12 +8416,12 @@ do
 				lastApply = os.clock()
 				if not handled[content] then
 					handled[content] = true
-					print("[Galaxy] texture chargee : " .. tostring(content))
+					Config.Log("[Galaxy] texture chargee : " .. tostring(content))
 				end
 				local okA, errA = pcall(applyTexture, character, content)
 				if not okA then
 					galaxyFailed = true
-					print("[Galaxy] erreur d'application : " .. tostring(errA))
+					Config.Log("[Galaxy] erreur d'application : " .. tostring(errA))
 					removeTexture()
 				end
 			end
@@ -8388,16 +8596,16 @@ do
 					end
 					local found
 					local roots = game:GetObjects("rbxassetid://" .. tostring(id))
-					print("[Ciel] asset charge : " .. #roots .. " objet(s)")
+					Config.Log("[Ciel] asset charge : " .. #roots .. " objet(s)")
 					for _, root in ipairs(roots) do
-						print("[Ciel] contenu : " .. root.ClassName .. " " .. root.Name)
-						for _, d in ipairs(root:GetDescendants()) do print("[Ciel]   - " .. d.ClassName .. " " .. d.Name) end
+						Config.Log("[Ciel] contenu : " .. root.ClassName .. " " .. root.Name)
+						for _, d in ipairs(root:GetDescendants()) do Config.Log("[Ciel]   - " .. d.ClassName .. " " .. d.Name) end
 						if root:IsA("Sky") then found = root end
 						if not found then found = root:FindFirstChildWhichIsA("Sky", true) end
 						if found then break end
 					end
 					assert(found, "aucun ciel (Sky) dans cet asset")
-					print(("[Ciel] faces : Bk=%s Dn=%s Ft=%s Lf=%s Rt=%s Up=%s"):format(found.SkyboxBk, found.SkyboxDn, found.SkyboxFt, found.SkyboxLf, found.SkyboxRt, found.SkyboxUp))
+					Config.Log(("[Ciel] faces : Bk=%s Dn=%s Ft=%s Lf=%s Rt=%s Up=%s"):format(found.SkyboxBk, found.SkyboxDn, found.SkyboxFt, found.SkyboxLf, found.SkyboxRt, found.SkyboxUp))
 					local sky = found:Clone()
 					if mySky then pcall(mySky.Destroy, mySky) end
 					for _, other in ipairs(Lighting:GetChildren()) do
@@ -8410,7 +8618,7 @@ do
 					sky.Parent = Lighting
 					mySky, loadedId = sky, id
 				end)
-				print(ok and ("[Ciel] ciel du catalogue pose : " .. tostring(id)) or ("[Ciel] impossible : " .. tostring(err)))
+				Config.Log(ok and ("[Ciel] ciel du catalogue pose : " .. tostring(id)) or ("[Ciel] impossible : " .. tostring(err)))
 				loadedId = id -- une seule tentative par id, succès ou échec (pas de boucle)
 				loading = false
 			end)
@@ -8481,7 +8689,7 @@ do
 					if d.C0 ~= base then
 						if not seenTracks["C0" .. d.Name] then
 							seenTracks["C0" .. d.Name] = true
-							print("[SPIN-JOINT] " .. d:GetFullName() .. " : C0 modifie par le jeu, remis a l'origine")
+							Config.Log("[SPIN-JOINT] " .. d:GetFullName() .. " : C0 modifie par le jeu, remis a l'origine")
 						end
 						d.C0 = base
 					end
@@ -8497,7 +8705,7 @@ do
 		if animate and animate:IsA("LocalScript") and not animate.Disabled then
 			animate.Disabled = true
 			animateOff[animate] = true
-			print("[SPIN-ANIM] script Animate desactive pendant le spin")
+			Config.Log("[SPIN-ANIM] script Animate desactive pendant le spin")
 		end
 	end
 	local function stopTracks(hum)
@@ -8510,7 +8718,7 @@ do
 			local id = track.Animation and track.Animation.AnimationId or "?"
 			if not seenTracks[id] then
 				seenTracks[id] = true
-				print(("[SPIN-ANIM] %s | %s | priorite %s | COUPEE"):format(tostring(track.Name), tostring(id), tostring(track.Priority)))
+				Config.Log(("[SPIN-ANIM] %s | %s | priorite %s | COUPEE"):format(tostring(track.Name), tostring(id), tostring(track.Priority)))
 			end
 			pcall(function() track:Stop(0) end)
 		end
@@ -8559,7 +8767,7 @@ do
 			local diff = math.abs(math.atan2(math.sin(yawNow - yawSet), math.cos(yawNow - yawSet)))
 			if diff > 0.05 then
 				lastDiag = os.clock()
-				print(("[SPIN-DIAG] orientation reecrite par le jeu (ecart %.2f rad) | etat %s | deplacement %.2f"):format(diff, tostring(hum0:GetState()), hum0.MoveDirection.Magnitude))
+				Config.Log(("[SPIN-DIAG] orientation reecrite par le jeu (ecart %.2f rad) | etat %s | deplacement %.2f"):format(diff, tostring(hum0:GetState()), hum0.MoveDirection.Magnitude))
 			end
 		end
 		if heading then heading = (heading + (tonumber(Config.SpinSpeed) or 10) * dt) % (math.pi * 2) end
@@ -8756,7 +8964,7 @@ do
 				armed = false
 				if not Config.FlyCar then autoFly = true end
 				Config.FlyCar = true -- assis pendant le KO : le vol du véhicule démarre (coupé à la fin du KO)
-				print("[ESP] KO : fly vehicule active")
+				Config.Log("[ESP] KO : fly vehicule active")
 			end
 			return
 		end
@@ -8774,7 +8982,7 @@ do
 		if not best then
 			if not warned then
 				warned = true
-				print("[ESP] KO : aucune voiture a toi trouvee dans Workspace.Cars (RROwnerId / RROwner = " .. tostring(localPlayer.UserId) .. ")")
+				Config.Log("[ESP] KO : aucune voiture a toi trouvee dans Workspace.Cars (RROwnerId / RROwner = " .. tostring(localPlayer.UserId) .. ")")
 			end
 			return
 		end
@@ -8789,7 +8997,7 @@ do
 					part.AssemblyAngularVelocity = Vector3.zero
 				end
 			end
-			print("[ESP] KO : voiture " .. best.Name .. " placee a cote de toi (etait a " .. math.floor(bestDist) .. " m)")
+			Config.Log("[ESP] KO : voiture " .. best.Name .. " placee a cote de toi (etait a " .. math.floor(bestDist) .. " m)")
 		end
 		-- monter dedans : place conducteur ; on demande au siège d'asseoir le perso, sinon on pose le perso sur le siège
 		local driver = best:FindFirstChild("DriverSeat", true) or best:FindFirstChildWhichIsA("VehicleSeat", true)
@@ -8799,7 +9007,7 @@ do
 				root.CFrame = driver.CFrame * CFrame.new(0, 2, 0)
 				hum.Sit = true
 			end
-			print("[ESP] KO : tentative de monter dans " .. best.Name)
+			Config.Log("[ESP] KO : tentative de monter dans " .. best.Name)
 		end
 	end))
 end
@@ -9006,9 +9214,9 @@ do
 			lastTry = os.clock()
 			local okStart, errStart = pcall(start)
 			if not okStart then
-				warn("[ESP] flip : demarrage impossible : " .. tostring(errStart))
+				Config.Log("[ESP] flip : demarrage impossible : " .. tostring(errStart))
 			elseif active then
-				print("[ESP] flip : actif (les autres te voient a l'envers)")
+				Config.Log("[ESP] flip : actif (les autres te voient a l'envers)")
 			end
 		end
 		wasSeat, prevOn = false, true
@@ -9245,7 +9453,7 @@ do
 			local okC, content = pcall(function() return getContent and getContent() end)
 			if okC and content then
 				local okP, errP = pcall(paint, model, content)
-				if not okP then print("[Voiture-galaxy] erreur : " .. tostring(errP)) end
+				if not okP then Config.Log("[Voiture-galaxy] erreur : " .. tostring(errP)) end
 			end
 		end
 	end))
@@ -9255,7 +9463,7 @@ unload = function()
 	-- Chaque étape est protégée : une erreur dans l'une n'empêche plus de fermer le menu ni de couper le reste.
 	local function safe(name, fn, ...)
 		local ok, err = pcall(fn, ...)
-		if not ok then warn("[ESP] unload (" .. name .. ") : " .. tostring(err)) end
+		if not ok then Config.Log("[ESP] unload (" .. name .. ") : " .. tostring(err)) end
 	end
 	for _, key in ipairs({ "WrenchEspCarGalaxyRestore", "WrenchEspSkyRestore", "WrenchEspCarSoundRestore", "WrenchEspDarkRestore",
 		"WrenchEspBlackRestore", "WrenchEspTankRestore", "WrenchEspMonkeyRestore", "WrenchEspSpinRestore", "WrenchEspFlyRestore", "WrenchEspCarFlyRestore", "WrenchEspFlipRestore" }) do
@@ -9291,10 +9499,10 @@ unload = function()
 	if shared.WrenchEsp and shared.WrenchEsp.Unload == unload then
 		shared.WrenchEsp = nil
 	end
-	print("[ESP] decharge")
+	Config.Log("[ESP] decharge")
 end
 
-print("[ESP] etape 4/4 : script charge jusqu'a la fin (menu pret)")
+Config.Log("[ESP] etape 4/4 : script charge jusqu'a la fin (menu pret)")
 pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Mulba", Text = "Script charge, menu pret", Duration = 5 }) end)
 
 shared.WrenchEsp = {
@@ -9304,12 +9512,12 @@ shared.WrenchEsp = {
 	Report = silentReport,
 	Debug = function()
 		local state = shared.WrenchEspSilent
-		print(("[ESP] hook %s | on %s | SHOOT %d redirected %d | tooWide %d | noTarget %d | last turn %.1f deg | hits by turn: %s"):format(
+		Config.Log(("[ESP] hook %s | on %s | SHOOT %d redirected %d | tooWide %d | noTarget %d | last turn %.1f deg | hits by turn: %s"):format(
 			tostring(state and state.Installed), tostring(Config.SilentAim),
 			silentStats.shoots, silentStats.shootsRedirected, silentStats.tooWide, silentStats.noTarget,
 			silentStats.lastAngle, silentBucketText()
 		))
-		print(("[ESP] cars: %d shots started past a car | last non-car blocker: %s"):format(
+		Config.Log(("[ESP] cars: %d shots started past a car | last non-car blocker: %s"):format(
 			silentStats.carShifts or 0, tostring(silentStats.lastBlocker)
 		))
 	end,
