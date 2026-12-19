@@ -5385,7 +5385,7 @@ end)
 if shared.MulbaKeyTools then
 	addTab("Admin")
 	Config.AdminDuration = Config.AdminDuration or "1 jour"
-	local targetBox, outBox
+	local outBox
 	local function textRow(order, placeholder)
 		local box = Instance.new("TextBox")
 		box.Size = UDim2.new(1, 0, 0, 28)
@@ -5403,17 +5403,9 @@ if shared.MulbaKeyTools then
 		corner(box, 7)
 		return box
 	end
-	targetBox = textRow(1, "Pseudo / UserId (vide = n'importe quel compte)")
 	addChoice(2, "Durée de la clé", "AdminDuration", { "1 jour", "1 semaine", "1 mois", "A vie" })
 	addButton(3, "Générer la clé (copie)", function()
-		local text = string.gsub(targetBox.Text, "%s", "")
-		local userId = 0 -- pseudo vide : la clé marche sur n'importe quel compte
-		if text ~= "" then userId = tonumber(text) end
-		if text ~= "" and not userId then
-			local okId, id = pcall(function() return Players:GetUserIdFromNameAsync(text) end)
-			if not okId or not id then outBox.Text = "Pseudo introuvable" return false end
-			userId = id
-		end
+		local userId = 0 -- clé libre : marche sur n'importe quel compte, aucun pseudo à saisir
 		local key = shared.MulbaKeyTools.make(userId, Config.AdminDuration)
 		if not key then return false end
 		outBox.Text = key
