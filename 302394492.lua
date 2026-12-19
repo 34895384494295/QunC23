@@ -15,112 +15,6 @@ do
 	end
 end
 
--- Activation par clé : au premier lancement, une petite fenêtre demande une clé. Une fois acceptée, elle est mémorisée dans le fichier
--- "Mulba_key.txt" de l'exécuteur et la fenêtre ne s'affiche plus. Les clés valides sont dans la liste ACCESS_KEYS ci-dessous (modifie-la).
--- Ce n'est qu'un verrou simple : la liste est lisible dans le fichier, donc ce n'est pas une vraie sécurité.
-shared.MulbaKeyOk = false
-do
-	local ACCESS_KEYS = { "MULBA-CHANGE-ME-0001" } -- remplace par tes propres clés (une par personne)
-	local KEY_FILE = "Mulba_key.txt"
-	local function valid(text)
-		text = string.lower((string.gsub(tostring(text or ""), "%s", "")))
-		for _, k in ipairs(ACCESS_KEYS) do
-			if text ~= "" and text == string.lower((string.gsub(k, "%s", ""))) then return true end
-		end
-		return false
-	end
-	local okRead, saved = pcall(function() return readfile and isfile and isfile(KEY_FILE) and readfile(KEY_FILE) or nil end)
-	if okRead and saved and valid(saved) then
-		shared.MulbaKeyOk = true
-	else
-		local result = nil -- "ok" ou "quit"
-		local okGui = pcall(function()
-			local parent
-			local okHui, hui = pcall(function() return gethui and gethui() or nil end)
-			if okHui and typeof(hui) == "Instance" then parent = hui end
-			if not parent then
-				local okCore, core = pcall(function() return game:GetService("CoreGui") end)
-				if okCore then parent = core end
-			end
-			if not parent then parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui") end
-			local gui = Instance.new("ScreenGui")
-			gui.Name = "MulbaKey"
-			gui.ResetOnSpawn = false
-			gui.IgnoreGuiInset = true
-			gui.DisplayOrder = 1000
-			gui.Parent = parent
-			local frame = Instance.new("Frame")
-			frame.Size = UDim2.fromOffset(300, 170)
-			frame.Position = UDim2.new(0.5, -150, 0.5, -85)
-			frame.BackgroundColor3 = Color3.fromRGB(18, 14, 28)
-			frame.BorderSizePixel = 0
-			frame.Parent = gui
-			local fc = Instance.new("UICorner") fc.CornerRadius = UDim.new(0, 10) fc.Parent = frame
-			local fs = Instance.new("UIStroke") fs.Color = Color3.fromRGB(150, 70, 235) fs.Thickness = 2 fs.Parent = frame
-			local function label(text, y, size, color)
-				local l = Instance.new("TextLabel")
-				l.BackgroundTransparency = 1
-				l.Size = UDim2.new(1, -20, 0, 20)
-				l.Position = UDim2.fromOffset(10, y)
-				l.Font = Enum.Font.GothamBold
-				l.TextSize = size
-				l.TextColor3 = color
-				l.Text = text
-				l.Parent = frame
-				return l
-			end
-			label("Mulba - Activation", 8, 16, Color3.fromRGB(215, 140, 255))
-			local status = label("Entre ta clé (une seule fois)", 32, 12, Color3.fromRGB(200, 200, 215))
-			local box = Instance.new("TextBox")
-			box.Size = UDim2.new(1, -30, 0, 32)
-			box.Position = UDim2.fromOffset(15, 62)
-			box.BackgroundColor3 = Color3.fromRGB(34, 28, 52)
-			box.BorderSizePixel = 0
-			box.ClearTextOnFocus = false
-			box.PlaceholderText = "Clé"
-			box.Text = ""
-			box.Font = Enum.Font.Gotham
-			box.TextSize = 14
-			box.TextColor3 = Color3.new(1, 1, 1)
-			box.PlaceholderColor3 = Color3.fromRGB(140, 130, 160)
-			box.Parent = frame
-			local bc = Instance.new("UICorner") bc.CornerRadius = UDim.new(0, 6) bc.Parent = box
-			local function button(text, x, w, color)
-				local b = Instance.new("TextButton")
-				b.Size = UDim2.fromOffset(w, 32)
-				b.Position = UDim2.fromOffset(x, 112)
-				b.BackgroundColor3 = color
-				b.BorderSizePixel = 0
-				b.Font = Enum.Font.GothamBold
-				b.TextSize = 14
-				b.TextColor3 = Color3.new(1, 1, 1)
-				b.Text = text
-				b.Parent = frame
-				local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 6) c.Parent = b
-				return b
-			end
-			local activate = button("Activer", 15, 170, Color3.fromRGB(120, 55, 205))
-			local quit = button("Quitter", 195, 90, Color3.fromRGB(70, 60, 90))
-			local function try()
-				if valid(box.Text) then
-					pcall(function() if writefile then writefile(KEY_FILE, (string.gsub(box.Text, "%s", ""))) end end)
-					result = "ok"
-				else
-					status.Text = "Clé invalide"
-					status.TextColor3 = Color3.fromRGB(255, 110, 110)
-				end
-			end
-			activate.MouseButton1Click:Connect(try)
-			box.FocusLost:Connect(function(enter) if enter then try() end end)
-			quit.MouseButton1Click:Connect(function() result = "quit" end)
-			while not result do task.wait(0.1) end
-			gui:Destroy()
-		end)
-		shared.MulbaKeyOk = okGui and result == "ok"
-	end
-end
-if not shared.MulbaKeyOk then return end
-
 -- Diagnostic de lancement : une notification à l'écran dit que le script démarre, et la première erreur (rouge en console)
 -- des 25 premières secondes s'affiche aussi à l'écran. Si rien ne s'affiche du tout, le script n'a pas pu démarrer.
 do
@@ -151,11 +45,10 @@ local TweenService = game:GetService("TweenService")
 local function quietLog() end
 
 local Config = {
-	Debug = false, -- true : le script écrit ses messages dans la console (sinon rien n'est affiché)
 	Enabled = true, -- ESP
 	ToggleKey = Enum.KeyCode.RightShift, -- toggles ESP
 	Intro = true, -- effet de lancement : un contour violet fait le tour de l'écran, puis le menu s'ouvre (false = désactivé)
-	MaxDistance = 5000, -- studs : au-delà, plus d'ESP ni de chams (réglable dans le menu)
+	MaxDistance = 1500, -- studs
 	StreamRadius = 2000, -- téléphone : rayon de chargement demandé (studs)
 	HideAllies = false, -- true : cache les coéquipiers ; false (défaut) : ils s'affichent en blanc
 	TeamSplit = false, -- (calculé par le script) vrai quand le jeu a plusieurs équipes Roblox
@@ -175,12 +68,6 @@ local Config = {
 	BoxFixed = false, -- true : la box garde TOUJOURS la même taille à l'écran (de près comme de loin) ; false : elle grossit de près et rétrécit de loin
 	BoxFixedPc = 48, -- hauteur de la box en pixels sur PC quand BoxFixed = true
 	BoxFixedMobile = 37, -- idem sur téléphone
-	ChamsColor = "Role", -- couleur des chams : Role (celle du rôle) ou un nom de la palette
-	SkeletonColor = "Violet", -- couleur du squelette : Role ou un nom de la palette
-	UserSkel = 1, -- réglage du menu : épaisseur du squelette en pixels
-	UserBoxW = 1, -- réglage du menu : taille de la box (x)
-	UserBoxH = 1, -- réglage du menu : hauteur de la box (x)
-	UserTracer = 1, -- réglage du menu : épaisseur du tracer (x)
 	BoxScalePc = 1.0, -- PC : 1 = la box épouse le joueur (tête aux pieds, petite marge) ; plus haut = plus grande
 	BoxScaleMobile = 1.0, -- idem sur téléphone -- PC : la box fait ce nombre de fois la taille du perso à l'écran (monte pour agrandir, descend pour réduire)
 	BoxHeightRatioMobile = 0.72, -- idem sur téléphone (1 = comme avant ; plus bas = moins haute)
@@ -210,8 +97,6 @@ local Config = {
 	},
 	-- Rôles : afficher / cacher chaque groupe + choisir sa couleur (menu ESP). Palette = { clair, foncé } pour l'effet animé.
 	ShowRoleCriminal = true, ShowRoleCivilian = true, ShowRolePolice = true, ShowRoleTeam = true,
-	ShowChams = false, -- chams : le perso est rempli de la couleur de son rôle, visible à travers les murs
-	ChamsFill = 0.1, -- transparence du remplissage des chams (0 = opaque, 1 = invisible)
 	ShowTracer = false, -- ligne du bas de l'écran vers chaque joueur
 	NameTracer = "Role", -- "Role" (couleur du rôle) ou un nom de RolePalette
 	NameHealth = "Vert", -- couleur de la barre de vie
@@ -303,7 +188,6 @@ local Config = {
 	CarSoundVolume = 1.2, -- volume du nouveau bruit
 	VehicleStyle = "Char", -- style du véhicule vu chez toi : Char, Sport, Camion, Fourgon ou Mix (un style par véhicule)
 	FlyCar = false, -- vol du véhicule dans lequel tu es assis (Espace = monter, Ctrl gauche = descendre)
-	FlyCarTurn = true, -- la voiture tourne avec la caméra pendant le fly
 	FlyCarSpeed = 90, -- vitesse de vol en studs par seconde
 	FlyFoot = false, -- vol à pied (Espace / saut = monter, Ctrl gauche = descendre), même vitesse que le vol véhicule
 	FlyFootSpeed = 90, -- studs par seconde
@@ -347,9 +231,6 @@ local Config = {
 	SpeedMin = 1,
 	SpeedMax = 500,
 }
-Config.Log = function(...)
-	if Config.Debug == true then print(...) end
-end
 
 -- Device-specific ESP sizing, calculated once at startup.
 -- Touch-only devices use compact visuals; keyboard/mouse devices use larger visuals.
@@ -392,7 +273,7 @@ local function resolveContainer()
 end
 
 local rootParent = resolveContainer()
-Config.Log("[ESP] etape 1/4 : demarrage")
+print("[ESP] etape 1/4 : demarrage")
 
 local container = Instance.new("Folder")
 container.Name = "WrenchEsp"
@@ -426,11 +307,6 @@ local function clearVisuals(player)
 	end
 	if entry.TracerLine then
 		entry.TracerLine:Destroy()
-	end
-	if entry.ChamsHl then pcall(function() entry.ChamsHl:Destroy() end) entry.ChamsHl = nil end
-	if entry.ChamsMap then
-		for _, ad in pairs(entry.ChamsMap) do pcall(function() ad:Destroy() end) end
-		entry.ChamsMap = nil
 	end
 	if entry.Highlight then
 		entry.Highlight:Destroy()
@@ -929,7 +805,7 @@ local function trackPlayer(player)
 			local ok, err = pcall(buildVisuals, player, character)
 			conns.busy = nil
 			if not ok then
-				Config.Log("[ESP] fiche de " .. player.Name .. " : " .. tostring(err))
+				warn("[ESP] fiche de " .. player.Name .. " : " .. tostring(err))
 			end
 		end)
 	end
@@ -979,95 +855,12 @@ local function isAlly(player)
 	return false
 end
 
-local chamsDraw = function(entry, root, vivid) -- (hors de la boucle principale : trop de variables locales sinon)
-		-- silhouette : un volume par pièce du corps (forme du perso). Si seule la racine d'un joueur lointain est chargée,
-		-- une silhouette humaine (tête, torse, bras, jambes) est dessinée autour de la racine. Tout est sous workspace (visible à travers les murs)
-		local camParent = workspace.CurrentCamera or workspace
-		if entry.Highlight.Parent ~= camParent and not entry.HlMoved then
-			entry.HlMoved = pcall(function() entry.Highlight.Parent = camParent end)
-		end
-		-- deuxième Highlight rangé DANS le perso (méthode la plus fiable : il colore le modèle qui le contient)
-		local hl = entry.ChamsHl
-		if not hl or not hl.Parent then
-			hl = Instance.new("Highlight")
-			hl.Name = "EspChamsHl"
-			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-			entry.ChamsHl = hl
-			if not entry.ChamsLogged then
-				entry.ChamsLogged = true
-				Config.Log("[ESP] chams : highlight cree pour " .. tostring(entry.Player and entry.Player.Name))
-			end
-		end
-		if entry.Character and hl.Parent ~= entry.Character then hl.Parent = entry.Character end
-		hl.Adornee = entry.Character
-		hl.FillColor = vivid
-		hl.OutlineColor = vivid
-		hl.FillTransparency = math.clamp(tonumber(Config.ChamsFill) or 0.1, 0, 1)
-		hl.OutlineTransparency = 0
-		hl.Enabled = true
-		local want, nParts = {}, 0
-		local ch = entry.Character
-		if ch then
-			for _, p in ipairs(ch:GetChildren()) do
-				if p:IsA("BasePart") and p ~= root and p.Name ~= "HumanoidRootPart" then
-					nParts = nParts + 1
-					want[p] = { p, p.Size, CFrame.new() }
-				end
-			end
-		end
-		if nParts >= 3 then
-			-- corps chargé : le vrai chams (Highlight, suit tous les détails du perso) suffit ; les volumes ne servent qu'aux joueurs lointains
-			if entry.ChamsMap then
-				for _, ad in pairs(entry.ChamsMap) do pcall(function() ad:Destroy() end) end
-				entry.ChamsMap = nil
-			end
-			return
-		end
-		if nParts < 3 then
-			want = {
-				tete = { root, Vector3.new(1.2, 1.2, 1.2), CFrame.new(0, 1.7, 0) },
-				torse = { root, Vector3.new(2, 2, 1), CFrame.new(0, 0, 0) },
-				brasG = { root, Vector3.new(1, 2, 1), CFrame.new(-1.5, 0, 0) },
-				brasD = { root, Vector3.new(1, 2, 1), CFrame.new(1.5, 0, 0) },
-				jambeG = { root, Vector3.new(1, 2, 1), CFrame.new(-0.5, -2, 0) },
-				jambeD = { root, Vector3.new(1, 2, 1), CFrame.new(0.5, -2, 0) },
-			}
-		end
-		local map = entry.ChamsMap
-		if not map then map = {} entry.ChamsMap = map end
-		for key, ad in pairs(map) do
-			if not want[key] then pcall(function() ad:Destroy() end) map[key] = nil end
-		end
-		local ctransp = math.clamp(math.max(tonumber(Config.ChamsFill) or 0.1, 0.15), 0, 1)
-		for key, spec in pairs(want) do
-			local ad = map[key]
-			if not ad then
-				ad = Instance.new("BoxHandleAdornment")
-				ad.Name = "EspChams"
-				ad.AlwaysOnTop = true
-				ad.ZIndex = 1
-				map[key] = ad
-			end
-			if ad.Parent ~= camParent then ad.Parent = camParent end
-			ad.Adornee = spec[1]
-			-- taille d'écran fixe : au-delà de 60 studs la silhouette grandit avec la distance, donc elle garde l'apparence qu'elle a à 60 studs
-			local f = math.clamp((tonumber(entry.LastDist) or 60) / 60, 1, 60)
-			ad.Size = spec[2] * f
-			ad.CFrame = CFrame.new(spec[3].Position * f)
-			ad.Color3 = vivid
-			ad.Transparency = ctransp
-			ad.Visible = true
-		end
-end
-
 local function setVisible(entry, visible)
 	local card = Config.ShowCard == true and entry.CardFill ~= nil
 	if not visible and entry.SkelFrame then entry.SkelFrame.Visible = false end
-	entry.Highlight.Enabled = visible and (Config.ShowChams == true or not card)
+	entry.Highlight.Enabled = visible and not card
 	if not visible then entry.CornerBox.Visible = false end
 	if not visible and entry.TracerLine then entry.TracerLine.Visible = false end
-	if not visible and entry.ChamsMap then for _, ad in pairs(entry.ChamsMap) do ad.Visible = false end end
-	if not visible and entry.ChamsHl then entry.ChamsHl.Enabled = false end
 	entry.Gui.Enabled = visible and not card
 	if not visible then
 		entry.GuiBottom.Visible = false
@@ -1103,9 +896,8 @@ local function updateCornerBox(entry, camera, color)
 			entry.GuiInv.Visible = false
 			return
 		end
-		bh = math.max(8, math.floor(bh * (tonumber(Config.UserBoxW) or 1) + 0.5)) -- réglage « Taille box » du menu
 		-- hauteur = bh x BoxHeightRatio (box moins haute) ; la largeur, elle, garde la taille calculée sur bh (inchangée)
-		h = math.max(8, math.floor(bh * (Config.EspMobile and (tonumber(Config.BoxHeightRatioMobile) or 0.65) or (tonumber(Config.BoxHeightRatio) or 0.8)) * (tonumber(Config.UserBoxH) or 1) + 0.5))
+		h = math.max(8, math.floor(bh * (Config.EspMobile and (tonumber(Config.BoxHeightRatioMobile) or 0.65) or (tonumber(Config.BoxHeightRatio) or 0.8)) + 0.5))
 		-- rectangle en hauteur ; plus étroit pour les petites boxes (joueurs lointains) : elles se chevauchent moins entre elles
 		w = math.max(3, math.floor(bh * (0.46 + 0.12 * math.clamp((bh - 60) / 100, 0, 1)))) -- 0,46 pour les petites boxes, 0,58 à partir de 160 px (progressif : pas de saut)
 		left = math.floor(p.X - w / 2)
@@ -1255,7 +1047,7 @@ local function updateCornerBox(entry, camera, color)
 					for name, value in pairs(src:GetAttributes()) do
 						if type(value) == "number" then table.insert(names, name .. "=" .. tostring(value)) end
 					end
-					Config.Log("[ESP] attributs numeriques (" .. label .. ", " .. entry.Player.Name .. ") : " .. table.concat(names, ", "))
+					print("[ESP] attributs numeriques (" .. label .. ", " .. entry.Player.Name .. ") : " .. table.concat(names, ", "))
 				end
 			end
 			if entry.ArmorName and entry.ArmorSrc and entry.ArmorSrc.Parent then
@@ -1379,7 +1171,7 @@ local function updateSkeleton(entry, camera, color)
 			bone(top(leg, 0.5), bottom(leg))
 		end
 	end
-	local thickness = math.clamp(tonumber(Config.UserSkel) or 1, 1, 8) -- épaisseur du trait (réglage « Taille du squelette », 1 px par défaut)
+	local thickness = 1 -- trait fin (1 px, indépendant de l'échelle de l'interface)
 	local torso = c.LowerTorso or c.Torso
 	local center = torso and camera:WorldToViewportPoint(torso.Position)
 	if center and center.Z <= 0.05 then center = nil end
@@ -1603,7 +1395,7 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			-- perso déchargé par le jeu (streaming) : on note à quelle distance, pour comprendre la coupure
 			if Config.Enabled and entry.LastDist and humanoid.Health > 0 and (not entry.Character.Parent or not root.Parent) and now - (Config.StreamLogAt or 0) > 5 then
 				Config.StreamLogAt = now
-				Config.Log(string.format("[ESP] %s decharge par le jeu (streaming) vers %d m", player.Name, math.floor(entry.LastDist)))
+				print(string.format("[ESP] %s decharge par le jeu (streaming) vers %d m", player.Name, math.floor(entry.LastDist)))
 			end
 			setVisible(entry, false)
 			continue
@@ -1627,25 +1419,8 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			continue
 		end
 		local color = (Config.RolePalette[Config["NameRole" .. grp]] or Config.RolePalette.Violet)[1]
-		if Config.ShowChams then
-			-- chams : tout le perso d'une couleur vive du rôle (rouge criminel, bleu policier...), visible à travers les murs
-			local cpal = Config.RolePalette[Config["NameRole" .. grp]] or Config.RolePalette.Violet
-			local chosen = Config.RolePalette[Config.ChamsColor]
-			if chosen then cpal = chosen end -- couleur choisie dans le menu (sinon : couleur du rôle)
-			local vivid = cpal[2]:Lerp(cpal[1], 0.3)
-			entry.Highlight.FillColor = vivid
-			entry.Highlight.OutlineColor = vivid
-			entry.Highlight.FillTransparency = math.clamp(tonumber(Config.ChamsFill) or 0.1, 0, 1)
-			entry.Highlight.OutlineTransparency = 0
-			chamsDraw(entry, root, vivid)
-		else
-			entry.Highlight.FillColor = color
-			entry.Highlight.OutlineColor = color
-			entry.Highlight.FillTransparency = Config.FillTransparency
-			entry.Highlight.OutlineTransparency = Config.OutlineTransparency
-			if entry.ChamsMap then for _, ad in pairs(entry.ChamsMap) do ad.Visible = false end end
-			if entry.ChamsHl then entry.ChamsHl.Enabled = false end
-		end
+		entry.Highlight.FillColor = color
+		entry.Highlight.OutlineColor = color
 		updateCornerBox(entry, camera, color)
 		-- tracer : ligne du bas de l'écran vers le joueur ; couleur = celle du rôle (« Role ») ou la couleur choisie
 		if Config.ShowTracer then
@@ -1669,7 +1444,7 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 				local x1, y1 = view.X / 2, view.Y
 				local dx, dy = tp.X - x1, tp.Y - y1
 				line.Position = UDim2.fromOffset((x1 + tp.X) / 2, (y1 + tp.Y) / 2)
-				line.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), (Config.EspMobile and 1 or 2) * math.clamp(tonumber(Config.UserTracer) or 1, 0.5, 6))
+				line.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), Config.EspMobile and 1 or 2)
 				line.Rotation = math.deg(math.atan2(dy, dx))
 				local tName = Config.NameTracer
 				local pal = Config.RolePalette[tName]
@@ -1700,9 +1475,7 @@ table.insert(globalConnections, RunService.RenderStepped:Connect(function(dt)
 			entry.TracerLine.Visible = false
 		end
 		if Config.ShowSkeleton then
-			local skp = Config.RolePalette[Config.SkeletonColor]
-			if Config.SkeletonColor == "Role" then skp = Config.RolePalette[Config["NameRole" .. grp]] end
-			updateSkeleton(entry, camera, skp and skp[1] or Color3.fromRGB(185, 90, 255))
+			updateSkeleton(entry, camera, Color3.fromRGB(185, 90, 255))
 		elseif entry.SkelFrame then
 			entry.SkelFrame.Visible = false
 		end
@@ -2733,7 +2506,7 @@ local function silentReport()
 		))
 	end
 	local text = table.concat(out, "\n")
-	Config.Log(text)
+	print(text)
 	if setclipboard then
 		pcall(setclipboard, text)
 	end
@@ -3981,8 +3754,6 @@ local function configLoad()
 	Config.HideAllies = false -- les coéquipiers s'affichent en blanc, jamais cachés
 	Config.TankCar = false -- la voiture reste la vraie à l'entrée (le char local se réactive à la main dans le menu)
 	Config.FlyFoot = false -- le fly à pied a été retiré
-	Config.KoCar = false -- option KO retirée du menu
-	Config.BodySkin = "Normal" -- option retirée du menu
 	Config.FlyCar = false -- le vol véhicule ne reste jamais activé d'une session à l'autre (il gelait / déplaçait la voiture à chaque montée)
 	Config.SpinSkin, Config.SpinReal, Config.BlackSkin, Config.MonkeySkin = false, false, false, false
 	quietLog(("[ESP] config: %d saved settings loaded from %s"):format(count, CONFIG_FILE))
@@ -4005,7 +3776,7 @@ Config.SpinSkin = false
 Config.SpinReal = false
 Config.BlackSkin = false
 Config.MonkeySkin = false
-Config.Log("[ESP] box : " .. (Config.BoxFixed ~= false and ("taille fixe " .. tostring(Config.EspMobile and Config.BoxFixedMobile or Config.BoxFixedPc) .. " px, la meme de pres comme de loin") or "taille suivant la distance"))
+print("[ESP] box : " .. (Config.BoxFixed ~= false and ("taille fixe " .. tostring(Config.EspMobile and Config.BoxFixedMobile or Config.BoxFixedPc) .. " px, la meme de pres comme de loin") or "taille suivant la distance"))
 -- Téléphone : essaie d'élargir le rayon de chargement des joueurs (le jeu / le moteur peut refuser : alors rien ne change)
 if Config.EspMobile then
 	task.spawn(function()
@@ -4019,7 +3790,7 @@ if Config.EspMobile then
 			if not reported then
 				reported = true
 				local okGet, now = pcall(function() return ws.StreamingTargetRadius end)
-				Config.Log("[ESP] rayon de chargement : " .. (okSet and "reglage envoye" or ("refuse (" .. tostring(errSet) .. ")")) .. ", valeur actuelle " .. tostring(okGet and now or "?"))
+				print("[ESP] rayon de chargement : " .. (okSet and "reglage envoye" or ("refuse (" .. tostring(errSet) .. ")")) .. ", valeur actuelle " .. tostring(okGet and now or "?"))
 			end
 			task.wait(10)
 		end
@@ -4031,7 +3802,7 @@ Config.FreeCam = false -- never start with the camera detached
 -- Panel: small, dark, draggable, collapsible.
 ------------------------------------------------------------------------------------------------
 
-Config.Log("[ESP] etape 2/4 : ESP et combat charges, construction du menu")
+print("[ESP] etape 2/4 : ESP et combat charges, construction du menu")
 local buttonGui = Instance.new("ScreenGui")
 buttonGui.Name = "WrenchEspPanel"
 buttonGui.ResetOnSpawn = false
@@ -4252,7 +4023,7 @@ local function addToggle(order, labelText, configKey, boxKey)
 end
 
 -- Typed number field: Enter or click-away applies it, invalid input reverts to the current value.
-local function addNumberBox(order, labelText, configKey, minV, maxV)
+local function addNumberBox(order, labelText, configKey)
 	local row = Instance.new("Frame")
 	row.Size = UDim2.new(1, 0, 0, 28)
 	row.BackgroundColor3 = Theme.Row
@@ -4284,7 +4055,7 @@ local function addNumberBox(order, labelText, configKey, minV, maxV)
 		local cleaned = string.gsub(string.gsub(box.Text, ",", "."), "[^%d%.%-]", "")
 		local value = tonumber(cleaned)
 		if value and value == value then
-			Config[configKey] = math.clamp(value, minV or Config.SpeedMin, maxV or Config.SpeedMax)
+			Config[configKey] = math.clamp(value, Config.SpeedMin, Config.SpeedMax)
 		end
 		box.Text = tostring(Config[configKey])
 	end)
@@ -4434,17 +4205,9 @@ local function addTab(name)
 end
 
 addTab("ESP")
-tabs[#tabs].button.Text = "Visuelle"
 addToggle(1, "ESP", "Enabled")
 addToggle(11, "Box", "ShowCornerBox")
-addToggle(14, "Chams", "ShowChams")
 addToggle(12, "Squelette", "ShowSkeleton")
-addNumberBox(15, "Distance d'affichage (m)", "MaxDistance", 10, 20000)
-addNumberBox(16, "Taille de la box (1 = normal)", "UserBoxW", 0.3, 4)
-addNumberBox(17, "Hauteur de la box (1 = normal)", "UserBoxH", 0.3, 3)
-addNumberBox(18, "Épaisseur du tracer (1 = normal)", "UserTracer", 0.5, 6)
-addNumberBox(19, "Transparence chams (0 à 1)", "ChamsFill", 0, 1)
-addNumberBox(20, "Taille du squelette (px)", "UserSkel", 1, 8)
 -- Rôles : une ligne chacun (interrupteur à droite + bouton couleur juste à gauche de l'interrupteur)
 do
 	local names = { "Violet", "Bleu", "Rouge", "Vert", "Jaune", "Orange", "Rose", "Cyan", "Blanc" }
@@ -4487,93 +4250,64 @@ do
 		end
 	end
 end
--- bouton couleur à gauche de l'interrupteur, comme les lignes de rôle : Squelette (SkeletonColor) et Chams (ChamsColor)
-do
-	local names = { "Role", "Violet", "Bleu", "Rouge", "Vert", "Jaune", "Orange", "Rose", "Cyan", "Blanc" }
-	for _, info in ipairs({ { 12, "SkeletonColor" }, { 14, "ChamsColor" } }) do
-		for _, row in ipairs(rowParent:GetChildren()) do
-			if row:IsA("GuiObject") and row.LayoutOrder == info[1] then
-				local text = row:FindFirstChildWhichIsA("TextLabel")
-				if text then text.Size = UDim2.new(1, -125, 1, 0) end
-				local button = Instance.new("TextButton")
-				button.Size = UDim2.fromOffset(62, 20)
-				button.Position = UDim2.new(1, -112, 0.5, -10)
-				button.BorderSizePixel = 0
-				button.AutoButtonColor = true
-				button.TextSize = 12
-				button.Font = Enum.Font.GothamBold
-				button.ZIndex = row.ZIndex + 3
-				button.TextStrokeTransparency = 0.4
-				button.Parent = row
-				corner(button, 6)
-				local key = info[2]
-				local function show()
-					local pal = Config.RolePalette[Config[key]] or { Color3.new(1, 1, 1), Color3.fromRGB(70, 70, 85) }
-					button.Text = tostring(Config[key])
-					button.BackgroundColor3 = pal[2]
-					button.TextColor3 = Color3.new(1, 1, 1)
-				end
-				button.MouseButton1Click:Connect(function()
-					Config[key] = names[((table.find(names, Config[key]) or 0) % #names) + 1]
-					show()
-				end)
-				show()
-			end
-		end
-	end
-end
--- petite flèche avant l'interrupteur ESP : déplie / replie les lignes Criminel, Policier, Citoyen, Team, Vie, Tracer
-do
-	local espRow, subRows = nil, {}
-	for _, row in ipairs(rowParent:GetChildren()) do
-		if row:IsA("GuiObject") then
-			if row.LayoutOrder == 1 then espRow = row end
-			if (row.LayoutOrder >= 2 and row.LayoutOrder <= 7) or (row.LayoutOrder >= 11 and row.LayoutOrder <= 21) then table.insert(subRows, row) end
-		end
-	end
-	if espRow then
-		local label = espRow:FindFirstChildWhichIsA("TextLabel")
-		if label then label.Size = UDim2.new(1, -100, 1, 0) end
-		local arrow = Instance.new("TextButton")
-		arrow.Size = UDim2.fromOffset(22, 22)
-		arrow.Position = UDim2.new(1, -72, 0.5, -11)
-		arrow.BackgroundTransparency = 1
-		arrow.BorderSizePixel = 0
-		arrow.Font = Enum.Font.GothamBold
-		arrow.TextSize = 14
-		arrow.Text = ">"
-		arrow.TextColor3 = Color3.fromRGB(215, 140, 255)
-		arrow.ZIndex = espRow.ZIndex + 3
-		arrow.Parent = espRow
-		local open, busy = false, 0
-		local anim = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		for _, row in ipairs(subRows) do
-			row.Visible = false
-			row.ClipsDescendants = true
-		end
-		arrow.MouseButton1Click:Connect(function()
-			open = not open
-			busy = busy + 1
-			local mine = busy
-			TweenService:Create(arrow, anim, { Rotation = open and 90 or 0 }):Play()
-			for index, row in ipairs(subRows) do
-				if open then
-					row.Size = UDim2.new(1, 0, 0, 0)
-					row.Visible = true
-				end
-				local tw = TweenService:Create(row, anim, { Size = UDim2.new(1, 0, 0, open and 28 or 0) })
-				tw:Play()
-				if not open then
-					tw.Completed:Connect(function()
-						if busy == mine and not open then row.Visible = false end
-					end)
-				end
-			end
-		end)
-	end
-end
+addToggle(30, "Voiture = char (local)", "TankCar")
 addToggle(31, "Jeu un peu sombre", "DarkGame")
+addToggle(39, "KO : voiture vers moi + fly", "KoCar")
+addToggle(40, "Flip (les autres te voient à l'envers)", "FlipSelf")
+addButton(38, "Scan KO / voiture (copie)", function()
+	local lines = {}
+	local function out(text) lines[#lines + 1] = text end
+	local function attrs(label, inst)
+		out("== " .. label .. " : " .. inst:GetFullName())
+		local list = {}
+		for name, value in pairs(inst:GetAttributes()) do list[#list + 1] = name .. " = " .. tostring(value) end
+		table.sort(list)
+		if #list == 0 then out("  (aucun attribut)") end
+		for _, line in ipairs(list) do out("  " .. line) end
+	end
+	local character = localPlayer.Character
+	local hum = character and character:FindFirstChildOfClass("Humanoid")
+	attrs("Joueur", localPlayer)
+	if character then attrs("Perso", character) end
+	if hum then
+		attrs("Humanoid", hum)
+		out("  Etat = " .. tostring(hum:GetState()) .. " | Vie = " .. tostring(hum.Health) .. "/" .. tostring(hum.MaxHealth)
+			.. " | PlatformStand = " .. tostring(hum.PlatformStand) .. " | Sit = " .. tostring(hum.Sit) .. " | WalkSpeed = " .. tostring(hum.WalkSpeed))
+	end
+	out("== Enfants du perso (noms) : ")
+	if character then
+		local names = {}
+		for _, child in ipairs(character:GetChildren()) do names[#names + 1] = child.Name .. "<" .. child.ClassName .. ">" end
+		out("  " .. table.concat(names, ", "))
+	end
+	-- voitures : sièges du jeu, les 8 plus proches de toi
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root then
+		local seats = {}
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if d:IsA("VehicleSeat") or d:IsA("Seat") then
+				seats[#seats + 1] = { seat = d, dist = (d.Position - root.Position).Magnitude }
+			end
+		end
+		table.sort(seats, function(a, b) return a.dist < b.dist end)
+		out("== Sieges les plus proches (" .. #seats .. " au total)")
+		for i = 1, math.min(8, #seats) do
+			local seat = seats[i].seat
+			local model = seat:FindFirstAncestorOfClass("Model")
+			out(string.format("-- %d m  %s  (%s)", math.floor(seats[i].dist), seat:GetFullName(), seat.ClassName))
+			attrs("  siege", seat)
+			if model then attrs("  modele", model) end
+			out("  occupant = " .. tostring(seat.Occupant and seat.Occupant.Parent and seat.Occupant.Parent.Name))
+		end
+	end
+	local report = table.concat(lines, "\n")
+	if setclipboard then pcall(setclipboard, report) end
+	print("[ESP] ---- scan KO / voiture ----\n" .. report)
+	return setclipboard ~= nil
+end)
 addToggle(35, "Véhicule galaxy", "CarGalaxy")
+addChoice(34, "Corps du perso", "BodySkin", { "Normal", "Femme" })
+addChoice(32, "Style du véhicule", "VehicleStyle", { "Mix", "Char", "Sport", "Camion", "Fourgon" })
 
 addTab("Combat")
 addToggle(1, "Aimbot", "Aimbot")
@@ -4585,7 +4319,6 @@ addToggle(6, "Rapid fire", "RapidFire", "RapidFireMultiplier")
 addToggle(7, "Mute gun sounds", "MuteWeaponSounds")
 addChoice(8, "Tracer color", "TracerColor", { "Off", "Red", "Blue", "Green", "Yellow", "Black", "White", "Pink", "Orange", "Purple", "Rainbow" })
 addToggle(10, "FOV", "CustomFov", "GameFov")
-addToggle(11, "Flip (les autres te voient à l'envers)", "FlipSelf")
 addChoice(9, "Gun sound", "GunSound", { "Off", "Bubble", "Bruh", "Osu", "Vine", "Click", "Tap", "Tick", "Chime", "Ping", "Swoosh", "Buzz" })
 
 addTab("Fast")
@@ -4601,7 +4334,6 @@ addChoice(3, "Car color", "CarColor", { "Off", "Red", "Blue", "Green", "Yellow",
 addToggle(4, "Fly véhicule", "FlyCar")
 addNumberBox(5, "Vitesse du fly", "FlyCarSpeed")
 addToggle(6, "Noclip (dans le fly)", "FlyNoclip")
-addToggle(7, "Fly : tourner avec la caméra", "FlyCarTurn")
 
 -- Mobile HUD editor: changes only the local appearance/position of existing game GUI buttons.
 -- No input simulation, game remotes, or changes to button actions.
@@ -4755,7 +4487,7 @@ local hudOk, hudErr = pcall(function()
 			end
 		end
 		autoCache[obj] = found
-		if found then Config.Log("[HUD] bouton à flèche verte verrouillé (place d'origine) : " .. pathOf(obj)) end
+		if found then print("[HUD] bouton à flèche verte verrouillé (place d'origine) : " .. pathOf(obj)) end
 		return found
 	end
 
@@ -4934,11 +4666,11 @@ local hudOk, hudErr = pcall(function()
 			if obj.Parent then record(obj) end
 		end
 		if not (writefile and typeof(writefile) == "function") then
-			Config.Log("[HUD] writefile indisponible : la disposition ne sera pas gardée après redémarrage")
+			print("[HUD] writefile indisponible : la disposition ne sera pas gardée après redémarrage")
 			return false
 		end
 		local ok, err = pcall(function() writefile(HUD_FILE, game:GetService("HttpService"):JSONEncode(layoutSaved)) end)
-		Config.Log(ok and "[HUD] disposition sauvegardée" or ("[HUD] échec de sauvegarde : " .. tostring(err)))
+		print(ok and "[HUD] disposition sauvegardée" or ("[HUD] échec de sauvegarde : " .. tostring(err)))
 		return ok
 	end
 	local function applyLayout(obj)
@@ -5049,7 +4781,7 @@ local hudOk, hudErr = pcall(function()
 		excluded[obj] = true
 		if handles[obj] then handles[obj]:Destroy(); handles[obj] = nil end
 		selected = nil
-		Config.Log("[HUD] verrouillé : " .. path)
+		print("[HUD] verrouillé : " .. path)
 		status.Text = "Verrouillé : " .. obj.Name
 	end)
 
@@ -5069,7 +4801,7 @@ local hudOk, hudErr = pcall(function()
 		h.InputBegan:Connect(function(input)
 			if drag or not editing or not isGameButton(obj) then return end
 			if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-			if selected ~= obj then Config.Log("[HUD] sélection : " .. pathOf(obj)) end
+			if selected ~= obj then print("[HUD] sélection : " .. pathOf(obj)) end
 			selected = obj
 			remember(obj)
 			showStatus()
@@ -5165,7 +4897,7 @@ local hudOk, hudErr = pcall(function()
 		saved[obj] = nil
 		if handles[obj] then handles[obj]:Destroy(); handles[obj] = nil end
 		if selected == obj then selected = nil end
-		Config.Log("[HUD] élément géré par le jeu, laissé tranquille : " .. pathOf(obj))
+		print("[HUD] élément géré par le jeu, laissé tranquille : " .. pathOf(obj))
 	end
 
 	local function pinStep()
@@ -5263,11 +4995,10 @@ local hudOk, hudErr = pcall(function()
 		overlay:Destroy()
 	end })
 end)
-if not hudOk then Config.Log("[HUD] erreur au chargement (le menu continue sans le Mobile HUD) : " .. tostring(hudErr)) end
+if not hudOk then print("[HUD] erreur au chargement (le menu continue sans le Mobile HUD) : " .. tostring(hudErr)) end
 end
 
 addTab("Config")
-addToggle(1, "Debug console (messages du script)", "Debug")
 addButton(0, "Copy shot report", function()
 	silentReport()
 	return true
@@ -5300,7 +5031,7 @@ addButton(4, "Rapport argent (copie)", function()
 			table.insert(lines, string.format("   TOTAL avec objets = %s%s | ARGENT LIQUIDE SEUL = %s", tostring(worth), estimated and " (estime)" or "", tostring(cashWorth)))
 		end
 		local report = table.concat(lines, "\n")
-		Config.Log(report)
+		print(report)
 		if setclipboard then pcall(setclipboard, report) end
 		return report
 	end
@@ -5324,7 +5055,7 @@ addButton(3, "Defaults (this session)", function()
 	return true
 end)
 
-Config.Log("[ESP] etape 3/4 : onglets construits")
+print("[ESP] etape 3/4 : onglets construits")
 -- The menu opens on Combat.
 selectTab(tabs[2] or tabs[1])
 rowParent = body
@@ -5701,9 +5432,9 @@ do local okUi, errUi = pcall(function()
 			if main then main.Parent = nil end
 		end
 		local okRows, errRows = pcall(styleRows, pc)
-		if not okRows then Config.Log("[ESP] styleRows : " .. tostring(errRows)) end
+		if not okRows then warn("[ESP] styleRows : " .. tostring(errRows)) end
 		local okFonts, errFonts = pcall(styleFonts, pc)
-		if not okFonts then Config.Log("[ESP] styleFonts : " .. tostring(errFonts)) end
+		if not okFonts then warn("[ESP] styleFonts : " .. tostring(errFonts)) end
 		selectTab(tabs.current or tabs[2] or tabs[1]) -- remet les couleurs des icônes selon l'onglet choisi
 		task.defer(function()
 			local view = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
@@ -5785,7 +5516,7 @@ do local okUi, errUi = pcall(function()
 			bannerImg.Visible = true
 			bannerTitle.Visible = false
 		else
-			Config.Log("[ESP] banniere Girls : " .. tostring(asset))
+			warn("[ESP] banniere Girls : " .. tostring(asset))
 		end
 	end)
 	-- déplacement du menu en tirant la bannière
@@ -6110,13 +5841,13 @@ do local okUi, errUi = pcall(function()
 				intro:Destroy()
 			end)
 			if not okIntro then
-				Config.Log("[ESP] intro : " .. tostring(errIntro))
+				warn("[ESP] intro : " .. tostring(errIntro))
 				pcall(function() panel.Visible = true end)
 			end
 		end)
 	end
-	Config.Log("[ESP] interface prete")
-end) if not okUi then Config.Log("[ESP] interface : " .. tostring(errUi)) pcall(function() panel.Visible = true end) end end
+	print("[ESP] interface prete")
+end) if not okUi then warn("[ESP] interface : " .. tostring(errUi)) pcall(function() panel.Visible = true end) end end
 
 -- Collapse hides the whole panel and leaves a small round button where it was, to bring it back.
 local reopen = Instance.new("TextButton")
@@ -6345,7 +6076,7 @@ do
 			end
 			if not seenAnims[id] then
 				seenAnims[id] = true
-				Config.Log(("[ANIM] %s | %s | priorite %s | %s"):format(track.Name, tostring(id), tostring(track.Priority), block and "BLOQUEE" or "laissee"))
+				print(("[ANIM] %s | %s | priorite %s | %s"):format(track.Name, tostring(id), tostring(track.Priority), block and "BLOQUEE" or "laissee"))
 			end
 			if block then track:Stop(0) end
 		end
@@ -6497,11 +6228,11 @@ do
 								table.insert(list, root)
 								for _, d in ipairs(list) do
 									if d:IsA("MeshPart") then
-										Config.Log(("[Costume] MeshPart %s | mesh=%s | texture=%s"):format(d.Name, tostring(d.MeshId), tostring(d.TextureID)))
+										print(("[Costume] MeshPart %s | mesh=%s | texture=%s"):format(d.Name, tostring(d.MeshId), tostring(d.TextureID)))
 									elseif d:IsA("SpecialMesh") then
-										Config.Log(("[Costume] SpecialMesh %s | mesh=%s | texture=%s"):format(d.Name, tostring(d.MeshId), tostring(d.TextureId)))
+										print(("[Costume] SpecialMesh %s | mesh=%s | texture=%s"):format(d.Name, tostring(d.MeshId), tostring(d.TextureId)))
 									elseif d:IsA("SurfaceAppearance") then
-										Config.Log(("[Costume] SurfaceAppearance | color=%s | normal=%s"):format(tostring(d.ColorMap), tostring(d.NormalMap)))
+										print(("[Costume] SurfaceAppearance | color=%s | normal=%s"):format(tostring(d.ColorMap), tostring(d.NormalMap)))
 									end
 								end
 								if root:IsA("Accessory") then
@@ -6533,9 +6264,9 @@ do
 							assert(built > 0, "aucune pièce du costume n'a pu être posée")
 						end)
 						if ok then
-							Config.Log("[Costume] costume pose : " .. built .. " element(s)")
+							print("[Costume] costume pose : " .. built .. " element(s)")
 						else
-							Config.Log("[Costume] impossible : " .. tostring(err))
+							print("[Costume] impossible : " .. tostring(err))
 						end
 					end)
 				elseif type(assetIds()) == "table" and #assetIds() > 0 then
@@ -6559,15 +6290,15 @@ do
 											local detail = ""
 											if mesh:IsA("MeshPart") then detail = " | mesh=" .. tostring(mesh.MeshId) .. " | texture=" .. tostring(mesh.TextureID)
 											elseif mesh:IsA("SpecialMesh") then detail = " | mesh=" .. tostring(mesh.MeshId) .. " | texture=" .. tostring(mesh.TextureId) end
-											Config.Log(("[Singe] contenu tete : %s %s%s"):format(mesh.ClassName, mesh.Name, detail))
+											print(("[Singe] contenu tete : %s %s%s"):format(mesh.ClassName, mesh.Name, detail))
 											-- la tête peut être un MeshPart ou une Part avec SpecialMesh, de n'importe quel nom : on prend la première
 											if not headBuilt and mesh:IsA("BasePart") and mesh.Parent ~= nil and (mesh:IsA("MeshPart") or mesh:FindFirstChildOfClass("SpecialMesh")) then
 												limb = head
 											end
 										end
-										if mesh:IsA("MeshPart") and not limb then Config.Log("[Singe] piece sans membre correspondant : " .. mesh.Name) end
+										if mesh:IsA("MeshPart") and not limb then print("[Singe] piece sans membre correspondant : " .. mesh.Name) end
 										if mesh:IsA("MeshPart") and mesh.MeshId == "" and limb then
-											Config.Log("[Singe] piece sans mesh ignoree (ton membre d'origine reste visible) : " .. mesh.Name)
+											print("[Singe] piece sans mesh ignoree (ton membre d'origine reste visible) : " .. mesh.Name)
 										elseif limb and limb:IsA("BasePart") and limb.Name ~= "HumanoidRootPart" and mesh:IsA("BasePart") then
 											local clone = mesh:Clone()
 											for _, child in ipairs(clone:GetChildren()) do
@@ -6587,7 +6318,7 @@ do
 											local isMeshPart = clone:IsA("MeshPart")
 											local hasLook = clone:FindFirstChildOfClass("SurfaceAppearance") ~= nil or (isMeshPart and clone.TextureID ~= "") or clone:FindFirstChildOfClass("SpecialMesh") ~= nil
 											if not hasLook then clone.Color = femme() and SKIN_TONE or FUR end
-											Config.Log(("[Singe] pose %s (%s) | surface=%s"):format(clone.Name, clone.ClassName, tostring(clone:FindFirstChildOfClass("SurfaceAppearance") ~= nil)))
+											print(("[Singe] pose %s (%s) | surface=%s"):format(clone.Name, clone.ClassName, tostring(clone:FindFirstChildOfClass("SurfaceAppearance") ~= nil)))
 											local weld = Instance.new("WeldConstraint")
 											weld.Part0 = limb
 											weld.Part1 = clone
@@ -6606,10 +6337,10 @@ do
 							assert(built > 0, "aucune partie du bundle ne correspond aux membres de ton perso")
 							if not headBuilt then
 								if femme() then
-									Config.Log("[Singe] tete du bundle introuvable : ta tete d'origine reste visible")
+									print("[Singe] tete du bundle introuvable : ta tete d'origine reste visible")
 									head.LocalTransparencyModifier = 0
 								else
-									Config.Log("[Singe] tete du bundle introuvable : tete de singe dessinee a la place")
+									print("[Singe] tete du bundle introuvable : tete de singe dessinee a la place")
 									monkeyHead(head)
 								end
 							end
@@ -6625,9 +6356,9 @@ do
 									end
 								end
 							end
-							Config.Log("[Singe] vrai skin du catalogue pose : " .. built .. " parties")
+							print("[Singe] vrai skin du catalogue pose : " .. built .. " parties")
 						elseif not ok then
-							Config.Log("[Singe] skin du catalogue impossible (" .. tostring(err) .. ") : corps de singe dessine a la place")
+							print("[Singe] skin du catalogue impossible (" .. tostring(err) .. ") : corps de singe dessine a la place")
 							if cachedChar == character and wanted() and head.Parent and torso.Parent then
 								restore()
 								apply(character, head, torso)
@@ -6650,7 +6381,7 @@ do
 			end
 			if fixed > 0 and not warnedFix then
 				warnedFix = true
-				Config.Log(("[Costume] %d partie(s) de ton corps etaient rendues invisibles : remises visibles (SelfGhost=%s, StayUpright=%s)"):format(fixed, tostring(Config.SelfGhost), tostring(Config.StayUpright)))
+				print(("[Costume] %d partie(s) de ton corps etaient rendues invisibles : remises visibles (SelfGhost=%s, StayUpright=%s)"):format(fixed, tostring(Config.SelfGhost), tostring(Config.StayUpright)))
 			end
 		elseif #extra > 0 and os.clock() - lastCheck > 0.5 then
 			lastCheck = os.clock()
@@ -7023,10 +6754,10 @@ do
 					table.insert(tankParts, model)
 				end)
 				if not ok then
-					Config.Log("[Char] modele du catalogue impossible (" .. tostring(err) .. ") : char dessine a la place")
+					print("[Char] modele du catalogue impossible (" .. tostring(err) .. ") : char dessine a la place")
 					if currentModel == model_ then procedural() end
 				else
-					Config.Log("[Char] modele du catalogue pose : " .. tostring(assetId))
+					print("[Char] modele du catalogue pose : " .. tostring(assetId))
 				end
 			end)
 		else
@@ -7083,13 +6814,13 @@ do
 			if currentModel then removeTank() end
 			if not warnedNoModel then
 				warnedNoModel = true
-				Config.Log("[Char] siege " .. seat:GetFullName() .. " : aucun Model de voiture trouve")
+				print("[Char] siege " .. seat:GetFullName() .. " : aucun Model de voiture trouve")
 			end
 			return
 		end
 		if model ~= currentModel or builtCfg ~= Config.VehicleStyle then
 			removeTank()
-			Config.Log("[Char] voiture detectee : " .. model:GetFullName() .. " (siege " .. seat.Name .. ")")
+			print("[Char] voiture detectee : " .. model:GetFullName() .. " (siege " .. seat.Name .. ")")
 			buildTank(seat, model)
 		elseif os.clock() - lastCheck > 0.5 then
 			lastCheck = os.clock()
@@ -8114,7 +7845,7 @@ local function getGalaxyContent()
 		galaxyContent = content
 		return content
 	end
-	Config.Log("[Galaxy] texture impossible (" .. tostring(content) .. ") : effet de couleur a la place")
+	print("[Galaxy] texture impossible (" .. tostring(content) .. ") : effet de couleur a la place")
 	return nil
 end
 shared.WrenchGalaxyContent = getGalaxyContent -- utilisé aussi par le véhicule (bloc plus haut dans le fichier)
@@ -8169,7 +7900,7 @@ do
 			for _, part in ipairs(character:GetDescendants()) do
 				if part:IsA("BasePart") and count < 70 then
 					count = count + 1
-					Config.Log(("[Galaxy-DUMP] %s | %s | transp %.2f | taille %.1f %.1f %.1f"):format(part.ClassName, part:GetFullName(), part.Transparency, part.Size.X, part.Size.Y, part.Size.Z))
+					print(("[Galaxy-DUMP] %s | %s | transp %.2f | taille %.1f %.1f %.1f"):format(part.ClassName, part:GetFullName(), part.Transparency, part.Size.X, part.Size.Y, part.Size.Z))
 				end
 			end
 		end
@@ -8181,7 +7912,7 @@ do
 		end
 		local onlyBody = Config.GalaxyOnlyBody and bodyHits >= 5
 		if Config.GalaxyOnlyBody and not onlyBody then
-			Config.Log("[Galaxy] membres standard introuvables (" .. bodyHits .. ") : rien n'est cache")
+			print("[Galaxy] membres standard introuvables (" .. bodyHits .. ") : rien n'est cache")
 		end
 		-- objets collés à ton corps mais rangés hors du perso (sac, accessoires du jeu) : cachés aussi, sauf en véhicule
 		local hum = character:FindFirstChildOfClass("Humanoid")
@@ -8204,7 +7935,7 @@ do
 							if t < 1 then
 								other.Transparency = 1
 								remember(function() other.Transparency = t end)
-								Config.Log("[Galaxy] objet colle au perso cache : " .. other:GetFullName())
+								print("[Galaxy] objet colle au perso cache : " .. other:GetFullName())
 							end
 						end
 					end
@@ -8255,9 +7986,9 @@ do
 				local oldColor, oldMat = d.Color, d.Material
 				d.Color, d.Material = Color3.fromRGB(70, 30, 150), Enum.Material.Neon
 				remember(function() d.Color = oldColor d.Material = oldMat end)
-				Config.Log("[Galaxy] union colore : " .. d:GetFullName())
+				print("[Galaxy] union colore : " .. d:GetFullName())
 			elseif d:IsA("Part") and d.Name ~= "HumanoidRootPart" and not d:FindFirstChildOfClass("SpecialMesh") then
-				if d.Parent ~= character then Config.Log("[Galaxy] piece habillee : " .. d:GetFullName()) end
+				if d.Parent ~= character then print("[Galaxy] piece habillee : " .. d:GetFullName()) end
 				for _, face in ipairs(Enum.NormalId:GetEnumItems()) do
 					local decal = Instance.new("Decal")
 					decal.Name = "WrenchGalaxy"
@@ -8319,12 +8050,12 @@ do
 				lastApply = os.clock()
 				if not handled[content] then
 					handled[content] = true
-					Config.Log("[Galaxy] texture chargee : " .. tostring(content))
+					print("[Galaxy] texture chargee : " .. tostring(content))
 				end
 				local okA, errA = pcall(applyTexture, character, content)
 				if not okA then
 					galaxyFailed = true
-					Config.Log("[Galaxy] erreur d'application : " .. tostring(errA))
+					print("[Galaxy] erreur d'application : " .. tostring(errA))
 					removeTexture()
 				end
 			end
@@ -8499,16 +8230,16 @@ do
 					end
 					local found
 					local roots = game:GetObjects("rbxassetid://" .. tostring(id))
-					Config.Log("[Ciel] asset charge : " .. #roots .. " objet(s)")
+					print("[Ciel] asset charge : " .. #roots .. " objet(s)")
 					for _, root in ipairs(roots) do
-						Config.Log("[Ciel] contenu : " .. root.ClassName .. " " .. root.Name)
-						for _, d in ipairs(root:GetDescendants()) do Config.Log("[Ciel]   - " .. d.ClassName .. " " .. d.Name) end
+						print("[Ciel] contenu : " .. root.ClassName .. " " .. root.Name)
+						for _, d in ipairs(root:GetDescendants()) do print("[Ciel]   - " .. d.ClassName .. " " .. d.Name) end
 						if root:IsA("Sky") then found = root end
 						if not found then found = root:FindFirstChildWhichIsA("Sky", true) end
 						if found then break end
 					end
 					assert(found, "aucun ciel (Sky) dans cet asset")
-					Config.Log(("[Ciel] faces : Bk=%s Dn=%s Ft=%s Lf=%s Rt=%s Up=%s"):format(found.SkyboxBk, found.SkyboxDn, found.SkyboxFt, found.SkyboxLf, found.SkyboxRt, found.SkyboxUp))
+					print(("[Ciel] faces : Bk=%s Dn=%s Ft=%s Lf=%s Rt=%s Up=%s"):format(found.SkyboxBk, found.SkyboxDn, found.SkyboxFt, found.SkyboxLf, found.SkyboxRt, found.SkyboxUp))
 					local sky = found:Clone()
 					if mySky then pcall(mySky.Destroy, mySky) end
 					for _, other in ipairs(Lighting:GetChildren()) do
@@ -8521,7 +8252,7 @@ do
 					sky.Parent = Lighting
 					mySky, loadedId = sky, id
 				end)
-				Config.Log(ok and ("[Ciel] ciel du catalogue pose : " .. tostring(id)) or ("[Ciel] impossible : " .. tostring(err)))
+				print(ok and ("[Ciel] ciel du catalogue pose : " .. tostring(id)) or ("[Ciel] impossible : " .. tostring(err)))
 				loadedId = id -- une seule tentative par id, succès ou échec (pas de boucle)
 				loading = false
 			end)
@@ -8592,7 +8323,7 @@ do
 					if d.C0 ~= base then
 						if not seenTracks["C0" .. d.Name] then
 							seenTracks["C0" .. d.Name] = true
-							Config.Log("[SPIN-JOINT] " .. d:GetFullName() .. " : C0 modifie par le jeu, remis a l'origine")
+							print("[SPIN-JOINT] " .. d:GetFullName() .. " : C0 modifie par le jeu, remis a l'origine")
 						end
 						d.C0 = base
 					end
@@ -8608,7 +8339,7 @@ do
 		if animate and animate:IsA("LocalScript") and not animate.Disabled then
 			animate.Disabled = true
 			animateOff[animate] = true
-			Config.Log("[SPIN-ANIM] script Animate desactive pendant le spin")
+			print("[SPIN-ANIM] script Animate desactive pendant le spin")
 		end
 	end
 	local function stopTracks(hum)
@@ -8621,7 +8352,7 @@ do
 			local id = track.Animation and track.Animation.AnimationId or "?"
 			if not seenTracks[id] then
 				seenTracks[id] = true
-				Config.Log(("[SPIN-ANIM] %s | %s | priorite %s | COUPEE"):format(tostring(track.Name), tostring(id), tostring(track.Priority)))
+				print(("[SPIN-ANIM] %s | %s | priorite %s | COUPEE"):format(tostring(track.Name), tostring(id), tostring(track.Priority)))
 			end
 			pcall(function() track:Stop(0) end)
 		end
@@ -8670,7 +8401,7 @@ do
 			local diff = math.abs(math.atan2(math.sin(yawNow - yawSet), math.cos(yawNow - yawSet)))
 			if diff > 0.05 then
 				lastDiag = os.clock()
-				Config.Log(("[SPIN-DIAG] orientation reecrite par le jeu (ecart %.2f rad) | etat %s | deplacement %.2f"):format(diff, tostring(hum0:GetState()), hum0.MoveDirection.Magnitude))
+				print(("[SPIN-DIAG] orientation reecrite par le jeu (ecart %.2f rad) | etat %s | deplacement %.2f"):format(diff, tostring(hum0:GetState()), hum0.MoveDirection.Magnitude))
 			end
 		end
 		if heading then heading = (heading + (tonumber(Config.SpinSpeed) or 10) * dt) % (math.pi * 2) end
@@ -8708,16 +8439,15 @@ do
 		end
 	end
 	shared.WrenchEspCarFlyRestore = carUnghost
-	local flyLastYaw = nil
 	local function fly()
 		if not Config.FlyCar or not Config.FlyNoclip then carUnghost() end
-		if not Config.FlyCar then flyLastYaw = nil return end
+		if not Config.FlyCar then return end
 		local character = localPlayer.Character
 		local hum = character and character:FindFirstChildOfClass("Humanoid")
 		local seat = hum and hum.SeatPart
 		local root = seat and seat.AssemblyRootPart
 		local camera = workspace.CurrentCamera
-		if not root or not camera then flyLastYaw = nil return end
+		if not root or not camera then return end
 		local look = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
 		local rightV = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
 		if look.Magnitude < 0.01 then return end
@@ -8751,16 +8481,7 @@ do
 		local vel = dir * speed + Vector3.new(0, up * speed * 0.6, 0)
 		root.AssemblyLinearVelocity = vel
 		root.AssemblyAngularVelocity = Vector3.zero
-		-- virage : si l'option est active, la voiture tourne de l'angle dont la caméra a tourné (cap horizontal seulement)
-		local yaw = math.atan2(-camera.CFrame.LookVector.X, -camera.CFrame.LookVector.Z)
-		if Config.FlyCarTurn ~= false and flyLastYaw then
-			local d = (yaw - flyLastYaw + math.pi) % (2 * math.pi) - math.pi
-			if d ~= 0 then
-				local cf = root.CFrame
-				root.CFrame = CFrame.new(cf.Position) * CFrame.Angles(0, d, 0) * (cf - cf.Position)
-			end
-		end
-		flyLastYaw = yaw
+		-- la voiture ne tourne plus avec la caméra : son cap reste celui qu'elle a (rotation annulée plus haut)
 	end
 	table.insert(globalConnections, RunService.Stepped:Connect(fly))
 	table.insert(globalConnections, RunService.Heartbeat:Connect(fly))
@@ -8867,7 +8588,7 @@ do
 				armed = false
 				if not Config.FlyCar then autoFly = true end
 				Config.FlyCar = true -- assis pendant le KO : le vol du véhicule démarre (coupé à la fin du KO)
-				Config.Log("[ESP] KO : fly vehicule active")
+				print("[ESP] KO : fly vehicule active")
 			end
 			return
 		end
@@ -8885,7 +8606,7 @@ do
 		if not best then
 			if not warned then
 				warned = true
-				Config.Log("[ESP] KO : aucune voiture a toi trouvee dans Workspace.Cars (RROwnerId / RROwner = " .. tostring(localPlayer.UserId) .. ")")
+				print("[ESP] KO : aucune voiture a toi trouvee dans Workspace.Cars (RROwnerId / RROwner = " .. tostring(localPlayer.UserId) .. ")")
 			end
 			return
 		end
@@ -8900,7 +8621,7 @@ do
 					part.AssemblyAngularVelocity = Vector3.zero
 				end
 			end
-			Config.Log("[ESP] KO : voiture " .. best.Name .. " placee a cote de toi (etait a " .. math.floor(bestDist) .. " m)")
+			print("[ESP] KO : voiture " .. best.Name .. " placee a cote de toi (etait a " .. math.floor(bestDist) .. " m)")
 		end
 		-- monter dedans : place conducteur ; on demande au siège d'asseoir le perso, sinon on pose le perso sur le siège
 		local driver = best:FindFirstChild("DriverSeat", true) or best:FindFirstChildWhichIsA("VehicleSeat", true)
@@ -8910,7 +8631,7 @@ do
 				root.CFrame = driver.CFrame * CFrame.new(0, 2, 0)
 				hum.Sit = true
 			end
-			Config.Log("[ESP] KO : tentative de monter dans " .. best.Name)
+			print("[ESP] KO : tentative de monter dans " .. best.Name)
 		end
 	end))
 end
@@ -9117,9 +8838,9 @@ do
 			lastTry = os.clock()
 			local okStart, errStart = pcall(start)
 			if not okStart then
-				Config.Log("[ESP] flip : demarrage impossible : " .. tostring(errStart))
+				warn("[ESP] flip : demarrage impossible : " .. tostring(errStart))
 			elseif active then
-				Config.Log("[ESP] flip : actif (les autres te voient a l'envers)")
+				print("[ESP] flip : actif (les autres te voient a l'envers)")
 			end
 		end
 		wasSeat, prevOn = false, true
@@ -9356,7 +9077,7 @@ do
 			local okC, content = pcall(function() return getContent and getContent() end)
 			if okC and content then
 				local okP, errP = pcall(paint, model, content)
-				if not okP then Config.Log("[Voiture-galaxy] erreur : " .. tostring(errP)) end
+				if not okP then print("[Voiture-galaxy] erreur : " .. tostring(errP)) end
 			end
 		end
 	end))
@@ -9366,7 +9087,7 @@ unload = function()
 	-- Chaque étape est protégée : une erreur dans l'une n'empêche plus de fermer le menu ni de couper le reste.
 	local function safe(name, fn, ...)
 		local ok, err = pcall(fn, ...)
-		if not ok then Config.Log("[ESP] unload (" .. name .. ") : " .. tostring(err)) end
+		if not ok then warn("[ESP] unload (" .. name .. ") : " .. tostring(err)) end
 	end
 	for _, key in ipairs({ "WrenchEspCarGalaxyRestore", "WrenchEspSkyRestore", "WrenchEspCarSoundRestore", "WrenchEspDarkRestore",
 		"WrenchEspBlackRestore", "WrenchEspTankRestore", "WrenchEspMonkeyRestore", "WrenchEspSpinRestore", "WrenchEspFlyRestore", "WrenchEspCarFlyRestore", "WrenchEspFlipRestore" }) do
@@ -9402,10 +9123,10 @@ unload = function()
 	if shared.WrenchEsp and shared.WrenchEsp.Unload == unload then
 		shared.WrenchEsp = nil
 	end
-	Config.Log("[ESP] decharge")
+	print("[ESP] decharge")
 end
 
-Config.Log("[ESP] etape 4/4 : script charge jusqu'a la fin (menu pret)")
+print("[ESP] etape 4/4 : script charge jusqu'a la fin (menu pret)")
 pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Mulba", Text = "Script charge, menu pret", Duration = 5 }) end)
 
 shared.WrenchEsp = {
@@ -9415,12 +9136,12 @@ shared.WrenchEsp = {
 	Report = silentReport,
 	Debug = function()
 		local state = shared.WrenchEspSilent
-		Config.Log(("[ESP] hook %s | on %s | SHOOT %d redirected %d | tooWide %d | noTarget %d | last turn %.1f deg | hits by turn: %s"):format(
+		print(("[ESP] hook %s | on %s | SHOOT %d redirected %d | tooWide %d | noTarget %d | last turn %.1f deg | hits by turn: %s"):format(
 			tostring(state and state.Installed), tostring(Config.SilentAim),
 			silentStats.shoots, silentStats.shootsRedirected, silentStats.tooWide, silentStats.noTarget,
 			silentStats.lastAngle, silentBucketText()
 		))
-		Config.Log(("[ESP] cars: %d shots started past a car | last non-car blocker: %s"):format(
+		print(("[ESP] cars: %d shots started past a car | last non-car blocker: %s"):format(
 			silentStats.carShifts or 0, tostring(silentStats.lastBlocker)
 		))
 	end,
