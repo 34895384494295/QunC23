@@ -61,7 +61,8 @@ do
 		local a, b, tag = string.match(text, "^[Mm][Uu][Ll][Bb][Aa]%-(%w+)%-(%w+)%-(%x+)$")
 		if not a then return false, "Clé invalide" end
 		if string.upper(tag) ~= tagOf(string.lower(a), string.lower(b)) then return false, "Clé invalide" end
-		if tonumber(string.lower(a), 36) ~= lp.UserId then return false, "Clé faite pour un autre compte" end
+		local boundId = tonumber(string.lower(a), 36)
+		if boundId ~= 0 and boundId ~= lp.UserId then return false, "Clé faite pour un autre compte (id " .. tostring(boundId) .. ", le tien : " .. tostring(lp.UserId) .. ")" end
 		local expiry = tonumber(string.lower(b), 36)
 		if expiry ~= 0 and nowMin() > expiry then return false, "Clé expirée" end
 		return true, "ok"
@@ -5388,26 +5389,27 @@ if shared.MulbaKeyTools then
 	local function textRow(order, placeholder)
 		local box = Instance.new("TextBox")
 		box.Size = UDim2.new(1, 0, 0, 28)
-		box.BackgroundColor3 = Color3.new(1, 1, 1)
+		box.BackgroundColor3 = Color3.fromRGB(34, 28, 52)
 		box.BorderSizePixel = 0
 		box.ClearTextOnFocus = false
 		box.PlaceholderText = placeholder
+		box.PlaceholderColor3 = Color3.fromRGB(150, 140, 175)
 		box.Text = ""
 		box.TextSize = 13
 		box.Font = Enum.Font.GothamBold
-		box.TextColor3 = Color3.new(0, 0, 0)
+		box.TextColor3 = Color3.new(1, 1, 1)
 		box.LayoutOrder = order
 		box.Parent = rowParent
 		corner(box, 7)
 		return box
 	end
-	targetBox = textRow(1, "Pseudo Roblox ou UserId du joueur")
+	targetBox = textRow(1, "Pseudo / UserId (vide = n'importe quel compte)")
 	addChoice(2, "Durée de la clé", "AdminDuration", { "1 jour", "1 semaine", "1 mois", "A vie" })
 	addButton(3, "Générer la clé (copie)", function()
 		local text = string.gsub(targetBox.Text, "%s", "")
-		if text == "" then outBox.Text = "Entre un pseudo ou un UserId" return false end
-		local userId = tonumber(text)
-		if not userId then
+		local userId = 0 -- pseudo vide : la clé marche sur n'importe quel compte
+		if text ~= "" then userId = tonumber(text) end
+		if text ~= "" and not userId then
 			local okId, id = pcall(function() return Players:GetUserIdFromNameAsync(text) end)
 			if not okId or not id then outBox.Text = "Pseudo introuvable" return false end
 			userId = id
