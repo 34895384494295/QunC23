@@ -15,164 +15,108 @@ do
 	end
 end
 
--- Licence par clé : chaque clé est liée à UN compte Roblox (son UserId) et a une date de fin (1 jour, 1 semaine, 1 mois ou à vie). Elle
--- est mémorisée dans "Mulba_key.txt" : tant qu'elle est valable, plus rien n'est demandé. Expirée ou faite pour un autre compte : la fenêtre
--- de saisie revient. Les clés se génèrent dans l'onglet « Admin », qui n'existe que sur le PC où se trouve le fichier "Mulba_admin.txt".
--- Limite : tout est vérifié DANS ce fichier (le secret aussi) ; sans serveur, ce n'est qu'un verrou simple, pas une vraie sécurité.
+-- Activation par clé : au premier lancement, une petite fenêtre demande une clé. Une fois acceptée, elle est mémorisée dans le fichier
+-- "Mulba_key.txt" de l'exécuteur et la fenêtre ne s'affiche plus. Les clés valides sont dans la liste ACCESS_KEYS ci-dessous (modifie-la).
+-- Ce n'est qu'un verrou simple : la liste est lisible dans le fichier, donc ce n'est pas une vraie sécurité.
 shared.MulbaKeyOk = false
-shared.MulbaKeyTools = nil
 do
-	local SECRET = "c09904199fd13405ee4844b8"
-	local ADMIN_CODE = "6F6F5B127FAC3626"
+	local ACCESS_KEYS = { "MULBA-CHANGE-ME-0001" } -- remplace par tes propres clés (une par personne)
 	local KEY_FILE = "Mulba_key.txt"
-	local ADMIN_FILE = "Mulba_admin.txt"
-	local lp = game:GetService("Players").LocalPlayer
-	local function mix(text, seed)
-		local h = seed
-		for i = 1, #text do
-			h = (bit32.bxor(h, string.byte(text, i)) * 65599 + i) % 4294967296
+	local function valid(text)
+		text = string.lower((string.gsub(tostring(text or ""), "%s", "")))
+		for _, k in ipairs(ACCESS_KEYS) do
+			if text ~= "" and text == string.lower((string.gsub(k, "%s", ""))) then return true end
 		end
-		h = bit32.bxor(h, bit32.rshift(h, 15))
-		h = (h * 1103515 + 12345) % 4294967296
-		return string.format("%08X", bit32.bxor(h, bit32.rshift(h, 13)))
+		return false
 	end
-	local function tagOf(a, b)
-		local payload = a .. "|" .. b
-		return mix(SECRET .. payload, 5381) .. mix(payload .. SECRET, 33)
-	end
-	local DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
-	local function b36(n)
-		if n == 0 then return "0" end
-		local out = ""
-		while n > 0 do
-			local d = n % 36
-			out = string.sub(DIGITS, d + 1, d + 1) .. out
-			n = (n - d) / 36
-		end
-		return out
-	end
-	local function nowMin()
-		local okT, t = pcall(function() return workspace:GetServerTimeNow() end)
-		return math.floor(((okT and t) or os.time()) / 60)
-	end
-	-- renvoie ok, raison
-	local function check(text)
-		text = string.gsub(tostring(text or ""), "%s", "")
-		local a, b, tag = string.match(text, "^[Mm][Uu][Ll][Bb][Aa]%-(%w+)%-(%w+)%-(%x+)$")
-		if not a then return false, "Clé invalide" end
-		if string.upper(tag) ~= tagOf(string.lower(a), string.lower(b)) then return false, "Clé invalide" end
-		local boundId = tonumber(string.lower(a), 36)
-		if boundId ~= 0 and boundId ~= lp.UserId then return false, "Clé faite pour un autre compte (id " .. tostring(boundId) .. ", le tien : " .. tostring(lp.UserId) .. ")" end
-		local expiry = tonumber(string.lower(b), 36)
-		if expiry ~= 0 and nowMin() > expiry then return false, "Clé expirée" end
-		return true, "ok"
-	end
-	local DURATIONS = { ["1 jour"] = 1440, ["1 semaine"] = 10080, ["1 mois"] = 43200, ["A vie"] = 0 }
-	local function make(userId, durationName)
-		local minutes = DURATIONS[durationName]
-		if minutes == nil or not userId then return nil end
-		local a = b36(userId)
-		local b = b36(minutes == 0 and 0 or (nowMin() + minutes))
-		return "MULBA-" .. a .. "-" .. b .. "-" .. tagOf(a, b)
-	end
-	local okAdmin, adminText = pcall(function()
-		return readfile and isfile and isfile(ADMIN_FILE) and readfile(ADMIN_FILE) or nil
-	end)
-	local isAdmin = okAdmin and adminText ~= nil and string.gsub(adminText, "%s", "") == ADMIN_CODE
-	if isAdmin then
-		shared.MulbaKeyTools = { make = make, check = check }
+	local okRead, saved = pcall(function() return readfile and isfile and isfile(KEY_FILE) and readfile(KEY_FILE) or nil end)
+	if okRead and saved and valid(saved) then
 		shared.MulbaKeyOk = true
 	else
-		local okRead, saved = pcall(function() return readfile and isfile and isfile(KEY_FILE) and readfile(KEY_FILE) or nil end)
-		if okRead and saved and check(saved) then
-			shared.MulbaKeyOk = true
-		else
-			local result = nil -- "ok" ou "quit"
-			local okGui = pcall(function()
-				local parent
-				local okHui, hui = pcall(function() return gethui and gethui() or nil end)
-				if okHui and typeof(hui) == "Instance" then parent = hui end
-				if not parent then
-					local okCore, core = pcall(function() return game:GetService("CoreGui") end)
-					if okCore then parent = core end
+		local result = nil -- "ok" ou "quit"
+		local okGui = pcall(function()
+			local parent
+			local okHui, hui = pcall(function() return gethui and gethui() or nil end)
+			if okHui and typeof(hui) == "Instance" then parent = hui end
+			if not parent then
+				local okCore, core = pcall(function() return game:GetService("CoreGui") end)
+				if okCore then parent = core end
+			end
+			if not parent then parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui") end
+			local gui = Instance.new("ScreenGui")
+			gui.Name = "MulbaKey"
+			gui.ResetOnSpawn = false
+			gui.IgnoreGuiInset = true
+			gui.DisplayOrder = 1000
+			gui.Parent = parent
+			local frame = Instance.new("Frame")
+			frame.Size = UDim2.fromOffset(300, 170)
+			frame.Position = UDim2.new(0.5, -150, 0.5, -85)
+			frame.BackgroundColor3 = Color3.fromRGB(18, 14, 28)
+			frame.BorderSizePixel = 0
+			frame.Parent = gui
+			local fc = Instance.new("UICorner") fc.CornerRadius = UDim.new(0, 10) fc.Parent = frame
+			local fs = Instance.new("UIStroke") fs.Color = Color3.fromRGB(150, 70, 235) fs.Thickness = 2 fs.Parent = frame
+			local function label(text, y, size, color)
+				local l = Instance.new("TextLabel")
+				l.BackgroundTransparency = 1
+				l.Size = UDim2.new(1, -20, 0, 20)
+				l.Position = UDim2.fromOffset(10, y)
+				l.Font = Enum.Font.GothamBold
+				l.TextSize = size
+				l.TextColor3 = color
+				l.Text = text
+				l.Parent = frame
+				return l
+			end
+			label("Mulba - Activation", 8, 16, Color3.fromRGB(215, 140, 255))
+			local status = label("Entre ta clé (une seule fois)", 32, 12, Color3.fromRGB(200, 200, 215))
+			local box = Instance.new("TextBox")
+			box.Size = UDim2.new(1, -30, 0, 32)
+			box.Position = UDim2.fromOffset(15, 62)
+			box.BackgroundColor3 = Color3.fromRGB(34, 28, 52)
+			box.BorderSizePixel = 0
+			box.ClearTextOnFocus = false
+			box.PlaceholderText = "Clé"
+			box.Text = ""
+			box.Font = Enum.Font.Gotham
+			box.TextSize = 14
+			box.TextColor3 = Color3.new(1, 1, 1)
+			box.PlaceholderColor3 = Color3.fromRGB(140, 130, 160)
+			box.Parent = frame
+			local bc = Instance.new("UICorner") bc.CornerRadius = UDim.new(0, 6) bc.Parent = box
+			local function button(text, x, w, color)
+				local b = Instance.new("TextButton")
+				b.Size = UDim2.fromOffset(w, 32)
+				b.Position = UDim2.fromOffset(x, 112)
+				b.BackgroundColor3 = color
+				b.BorderSizePixel = 0
+				b.Font = Enum.Font.GothamBold
+				b.TextSize = 14
+				b.TextColor3 = Color3.new(1, 1, 1)
+				b.Text = text
+				b.Parent = frame
+				local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 6) c.Parent = b
+				return b
+			end
+			local activate = button("Activer", 15, 170, Color3.fromRGB(120, 55, 205))
+			local quit = button("Quitter", 195, 90, Color3.fromRGB(70, 60, 90))
+			local function try()
+				if valid(box.Text) then
+					pcall(function() if writefile then writefile(KEY_FILE, (string.gsub(box.Text, "%s", ""))) end end)
+					result = "ok"
+				else
+					status.Text = "Clé invalide"
+					status.TextColor3 = Color3.fromRGB(255, 110, 110)
 				end
-				if not parent then parent = lp:WaitForChild("PlayerGui") end
-				local gui = Instance.new("ScreenGui")
-				gui.Name = "MulbaKey"
-				gui.ResetOnSpawn = false
-				gui.IgnoreGuiInset = true
-				gui.DisplayOrder = 1000
-				gui.Parent = parent
-				local frame = Instance.new("Frame")
-				frame.Size = UDim2.fromOffset(300, 170)
-				frame.Position = UDim2.new(0.5, -150, 0.5, -85)
-				frame.BackgroundColor3 = Color3.fromRGB(18, 14, 28)
-				frame.BorderSizePixel = 0
-				frame.Parent = gui
-				local fc = Instance.new("UICorner") fc.CornerRadius = UDim.new(0, 10) fc.Parent = frame
-				local fs = Instance.new("UIStroke") fs.Color = Color3.fromRGB(150, 70, 235) fs.Thickness = 2 fs.Parent = frame
-				local function label(text, y, size, color)
-					local l = Instance.new("TextLabel")
-					l.BackgroundTransparency = 1
-					l.Size = UDim2.new(1, -20, 0, 20)
-					l.Position = UDim2.fromOffset(10, y)
-					l.Font = Enum.Font.GothamBold
-					l.TextSize = size
-					l.TextColor3 = color
-					l.Text = text
-					l.Parent = frame
-					return l
-				end
-				label("Mulba - Activation", 8, 16, Color3.fromRGB(215, 140, 255))
-				local status = label("Entre ta clé", 32, 12, Color3.fromRGB(200, 200, 215))
-				local box = Instance.new("TextBox")
-				box.Size = UDim2.new(1, -30, 0, 32)
-				box.Position = UDim2.fromOffset(15, 62)
-				box.BackgroundColor3 = Color3.fromRGB(34, 28, 52)
-				box.BorderSizePixel = 0
-				box.ClearTextOnFocus = false
-				box.PlaceholderText = "Clé"
-				box.Text = ""
-				box.Font = Enum.Font.Gotham
-				box.TextSize = 14
-				box.TextColor3 = Color3.new(1, 1, 1)
-				box.PlaceholderColor3 = Color3.fromRGB(140, 130, 160)
-				box.Parent = frame
-				local bc = Instance.new("UICorner") bc.CornerRadius = UDim.new(0, 6) bc.Parent = box
-				local function button(text, x, w, color)
-					local b = Instance.new("TextButton")
-					b.Size = UDim2.fromOffset(w, 32)
-					b.Position = UDim2.fromOffset(x, 112)
-					b.BackgroundColor3 = color
-					b.BorderSizePixel = 0
-					b.Font = Enum.Font.GothamBold
-					b.TextSize = 14
-					b.TextColor3 = Color3.new(1, 1, 1)
-					b.Text = text
-					b.Parent = frame
-					local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 6) c.Parent = b
-					return b
-				end
-				local activate = button("Activer", 15, 170, Color3.fromRGB(120, 55, 205))
-				local quit = button("Quitter", 195, 90, Color3.fromRGB(70, 60, 90))
-				local function try()
-					local okKey, why = check(box.Text)
-					if okKey then
-						pcall(function() if writefile then writefile(KEY_FILE, (string.gsub(box.Text, "%s", ""))) end end)
-						result = "ok"
-					else
-						status.Text = why
-						status.TextColor3 = Color3.fromRGB(255, 110, 110)
-					end
-				end
-				activate.MouseButton1Click:Connect(try)
-				box.FocusLost:Connect(function(enter) if enter then try() end end)
-				quit.MouseButton1Click:Connect(function() result = "quit" end)
-				while not result do task.wait(0.1) end
-				gui:Destroy()
-			end)
-			shared.MulbaKeyOk = okGui and result == "ok"
-		end
+			end
+			activate.MouseButton1Click:Connect(try)
+			box.FocusLost:Connect(function(enter) if enter then try() end end)
+			quit.MouseButton1Click:Connect(function() result = "quit" end)
+			while not result do task.wait(0.1) end
+			gui:Destroy()
+		end)
+		shared.MulbaKeyOk = okGui and result == "ok"
 	end
 end
 if not shared.MulbaKeyOk then return end
@@ -4635,7 +4579,6 @@ addTab("Combat")
 addToggle(1, "Aimbot", "Aimbot")
 addToggle(2, "Silent aim", "SilentAim")
 addToggle(3, "Silent aim FOV", "SilentAimShowCircle", "SilentAimFov")
-addNumberBox(12, "Distance max du tir (m)", "SilentAimMaxDistance", 10, 20000)
 addToggle(4, "No recoil + spread", "NoRecoil")
 addToggle(5, "Instant reload", "InstantReload")
 addToggle(6, "Rapid fire", "RapidFire", "RapidFireMultiplier")
@@ -5380,40 +5323,6 @@ addButton(3, "Defaults (this session)", function()
 	end
 	return true
 end)
-
--- Onglet « Admin » : n'existe que si la licence a reconnu le PC administrateur (fichier Mulba_admin.txt). Génère des clés liées à un compte.
-if shared.MulbaKeyTools then
-	addTab("Admin")
-	Config.AdminDuration = Config.AdminDuration or "1 jour"
-	local outBox
-	local function textRow(order, placeholder)
-		local box = Instance.new("TextBox")
-		box.Size = UDim2.new(1, 0, 0, 28)
-		box.BackgroundColor3 = Color3.fromRGB(34, 28, 52)
-		box.BorderSizePixel = 0
-		box.ClearTextOnFocus = false
-		box.PlaceholderText = placeholder
-		box.PlaceholderColor3 = Color3.fromRGB(150, 140, 175)
-		box.Text = ""
-		box.TextSize = 13
-		box.Font = Enum.Font.GothamBold
-		box.TextColor3 = Color3.new(1, 1, 1)
-		box.LayoutOrder = order
-		box.Parent = rowParent
-		corner(box, 7)
-		return box
-	end
-	addChoice(2, "Durée de la clé", "AdminDuration", { "1 jour", "1 semaine", "1 mois", "A vie" })
-	addButton(3, "Générer la clé (copie)", function()
-		local userId = 0 -- clé libre : marche sur n'importe quel compte, aucun pseudo à saisir
-		local key = shared.MulbaKeyTools.make(userId, Config.AdminDuration)
-		if not key then return false end
-		outBox.Text = key
-		if setclipboard then pcall(setclipboard, key) end
-		return true
-	end)
-	outBox = textRow(4, "La clé générée apparaît ici")
-end
 
 Config.Log("[ESP] etape 3/4 : onglets construits")
 -- The menu opens on Combat.
